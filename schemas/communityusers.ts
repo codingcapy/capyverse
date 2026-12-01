@@ -6,13 +6,19 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import type { InferSelectModel } from "drizzle-orm";
+import { users } from "./users";
+import { communities } from "./communities";
 
 export const communityUsers = pgTable(
   "community_users",
   {
     communityUserId: serial("community_user_id").primaryKey(),
-    userId: varchar("user_id").notNull(),
-    communityId: varchar("community_id").notNull(),
+    userId: varchar("user_id")
+      .notNull()
+      .references(() => users.userId, { onDelete: "cascade" }),
+    communityId: varchar("community_id")
+      .notNull()
+      .references(() => communities.communityId, { onDelete: "cascade" }),
     role: varchar("role").default("member").notNull(),
     status: varchar("status").default("active").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),

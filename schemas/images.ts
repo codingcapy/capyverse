@@ -8,13 +8,19 @@ import {
   index,
 } from "drizzle-orm/pg-core";
 import type { InferSelectModel } from "drizzle-orm";
+import { posts } from "./posts";
+import { users } from "./users";
 
 export const images = pgTable(
   "images",
   {
     imageId: serial("image_id").primaryKey(),
-    postId: integer("post_id"),
-    userId: varchar("user_id").notNull(),
+    postId: integer("post_id").references(() => posts.postId, {
+      onDelete: "set null",
+    }),
+    userId: varchar("user_id")
+      .notNull()
+      .references(() => users.userId, { onDelete: "cascade" }),
     imageUrl: varchar("image_url").notNull(),
     posted: boolean("posted").default(false),
     createdAt: timestamp("created_at").defaultNow().notNull(),

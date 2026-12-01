@@ -7,13 +7,20 @@ import {
   integer,
 } from "drizzle-orm/pg-core";
 import type { InferSelectModel } from "drizzle-orm";
+import { users } from "./users";
+import { communities } from "./communities";
 
 export const posts = pgTable(
   "posts",
   {
     postId: serial("post_id").primaryKey(),
-    userId: varchar("user_id").notNull(),
-    communityId: varchar("community_id"),
+    userId: varchar("user_id")
+      .notNull()
+      .references(() => users.userId, { onDelete: "cascade" }),
+    communityId: varchar("community_id").references(
+      () => communities.communityId,
+      { onDelete: "set null" },
+    ),
     title: varchar("title").notNull(),
     content: varchar("content").notNull().default(""),
     status: varchar("status").default("active").notNull(),
