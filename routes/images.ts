@@ -47,7 +47,7 @@ export const imagesRouter = new Hono()
     zValidator(
       "form",
       z.object({
-        postId: z.string(),
+        postId: z.string().optional(),
         file: z.instanceof(File),
       }),
     ),
@@ -55,6 +55,14 @@ export const imagesRouter = new Hono()
       const decodedUser = requireUser(c);
       const userId = decodedUser.id;
       const { file, postId } = c.req.valid("form");
+      // Images are uploaded before the post exists, so an empty postId means "no post yet"
+      const parsedPostId = postId ? Number(postId) : null;
+      if (parsedPostId !== null && Number.isNaN(parsedPostId)) {
+        return c.json<UploadResponse>(
+          { success: false, error: "Invalid postId" },
+          400,
+        );
+      }
       const { result: imagesQueryResult, error: imagesQueryError } =
         await mightFail(
           db
@@ -73,7 +81,7 @@ export const imagesRouter = new Hono()
           cause: imagesQueryError,
         });
       }
-      if (imagesQueryResult.length > 5)
+      if (imagesQueryResult.length >= 5)
         return c.json(
           { message: "Exceeds maximum image upload limit of 5" },
           409,
@@ -119,7 +127,7 @@ export const imagesRouter = new Hono()
         await db.insert(imagesTable).values({
           imageUrl: cloudFrontUrl,
           userId: userId,
-          postId: Number(postId),
+          postId: parsedPostId,
         });
         return c.json<UploadResponse>({
           success: true,
