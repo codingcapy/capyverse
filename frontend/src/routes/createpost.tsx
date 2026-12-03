@@ -213,6 +213,7 @@ function CreatePostPage() {
                     <div className="relative">
                       <FaTrashCan
                         size={20}
+                        data-testid="delete-image-button"
                         className="text-red-400 absolute top-2 right-2 bg-zinc-700 p-[4px] rounded z-10 cursor-pointer"
                         onClick={() =>
                           deleteImage({
@@ -222,6 +223,7 @@ function CreatePostPage() {
                       />
                       <img
                         src={`https://${imagesByUser[activeImageIndex].imageUrl}`}
+                        data-testid="preview-image"
                         className="max-h-[140px] mx-auto rounded-lg bg-[#3d3d3d] object-contain"
                       />
                     </div>
@@ -243,6 +245,7 @@ function CreatePostPage() {
                     {imagesByUser.map((_, i) => (
                       <button
                         key={i}
+                        data-testid="image-dot"
                         type="button"
                         onClick={() => setActiveImageIndex(i)}
                         className={`w-2 h-2 rounded-full ${
@@ -265,6 +268,7 @@ function CreatePostPage() {
 
             <input
               type="file"
+              data-testid="image-upload-input"
               className="absolute top-0 left-0 w-full h-full py-2 opacity-0 cursor-pointer appearance-none file:hidden"
               accept="image/png, image/jpeg, image/heic, image/webp"
               onChange={handleImageUpload}

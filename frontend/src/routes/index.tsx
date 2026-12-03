@@ -37,6 +37,7 @@ function IndexComponent() {
           >
             <div
               onClick={() => setShowSortMenu(!showSortMenu)}
+              data-testid="sort-toggle"
               className="flex cursor-pointer pl-4 md:pl-0 md:pt-1 hover:text-cyan-500 transition-all ease-in-out duration-300"
             >
               <div className="text-xs">{sortMode}</div>
@@ -63,6 +64,7 @@ function IndexComponent() {
                     setSortMode("New");
                     setShowSortMenu(false);
                   }}
+                  data-testid="sort-option-new"
                   className="py-1 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
                 >
                   New

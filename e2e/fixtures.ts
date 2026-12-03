@@ -1,5 +1,6 @@
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { randomUUID } from "crypto";
+import { S3Client, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 
 export type Account = { username: string; email: string; password: string };
 
@@ -12,7 +13,67 @@ export function makeAccount(): Account {
   };
 }
 
-export const test = base.extend<{ account: Account }>({
+export async function login(page: Page, a: Account) {
+  await page.goto("/login");
+  await page.getByPlaceholder("email", { exact: true }).fill(a.email);
+  await page.getByPlaceholder("password", { exact: true }).fill(a.password);
+  await page.getByRole("button", { name: "LOGIN" }).click();
+  await expect(page.locator("header").getByText(a.username)).toBeVisible();
+}
+
+// 1x1 transparent PNG. The server only checks the mime type, not the bytes.
+const PNG_1X1 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+export function pngFile(name = "test.png") {
+  return {
+    name,
+    mimeType: "image/png",
+    buffer: Buffer.from(PNG_1X1, "base64"),
+  };
+}
+
+// Server keys look like `${NODE_ENV}/images/${uuid}-${timestamp}.${ext}`
+const KEY_PATTERN =
+  /^[^/]+\/images\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-\d+\.(png|jpe?g|gif|webp)$/;
+
+function keyFromUrl(url: string): string | null {
+  const key = url.match(/[^/]+\/images\/[^/]+$/)?.[0];
+  if (!key || !KEY_PATTERN.test(key)) return null;
+  const prefix = process.env.E2E_S3_PREFIX;
+  if (prefix && !key.startsWith(`${prefix}/`)) return null;
+  return key;
+}
+
+async function deleteS3Keys(keys: string[]) {
+  const bucket = process.env.AWS_IMAGE_BUCKET_NAME;
+  const region = process.env.AWS_IMAGE_BUCKET_REGION;
+  const accessKeyId = process.env.AWS_ACCESS_KEY;
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+  if (!bucket || !region || !accessKeyId || !secretAccessKey) {
+    throw new Error(
+      `S3 cleanup needs the AWS_* env vars in the Playwright process. Leaked keys: ${keys.join(", ")}`,
+    );
+  }
+  const s3 = new S3Client({
+    region,
+    credentials: { accessKeyId, secretAccessKey },
+  });
+  const out = await s3.send(
+    new DeleteObjectsCommand({
+      Bucket: bucket,
+      Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+    }),
+  );
+  if (out.Errors?.length) {
+    throw new Error(`S3 cleanup failed: ${JSON.stringify(out.Errors)}`);
+  }
+}
+
+export const test = base.extend<{
+  account: Account;
+  uploadedKeys: string[];
+}>({
   // Unique fake IP per test so the rate limiters never trip
   extraHTTPHeaders: async ({}, use) => {
     await use({ "x-forwarded-for": `e2e-${randomUUID()}` });
@@ -24,6 +85,41 @@ export const test = base.extend<{ account: Account }>({
     expect(res.status()).toBe(200);
     await use(account);
   },
+  // Records every successful image upload made by the page and deletes those
+  // objects from S3 afterwards, even if the test failed before posting.
+  uploadedKeys: [
+    async ({ page }, use) => {
+      const keys: string[] = [];
+      const pending: Promise<void>[] = [];
+      page.on("response", (res) => {
+        if (
+          res.request().method() !== "POST" ||
+          !res.url().endsWith("/api/v0/images/upload")
+        )
+          return;
+        pending.push(
+          (async () => {
+            try {
+              const body = await res.json();
+              if (!body?.success || !body.cloudFrontUrl) return;
+              const key = keyFromUrl(body.cloudFrontUrl);
+              if (key) keys.push(key);
+              else
+                console.warn(
+                  `Refusing to track unexpected S3 key for ${body.cloudFrontUrl}`,
+                );
+            } catch {
+              // non-JSON response, nothing was uploaded
+            }
+          })(),
+        );
+      });
+      await use(keys);
+      await Promise.all(pending);
+      if (keys.length > 0) await deleteS3Keys(keys);
+    },
+    { auto: true },
+  ],
 });
 
 export { expect };
