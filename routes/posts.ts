@@ -819,6 +819,11 @@ export const postsRouter = new Hono()
         cause: postDeleteError,
       });
     }
+    // Nothing matched: the post doesn't exist or belongs to someone else.
+    // Stop here so we never touch another user's images.
+    if (postDeleteResult.length === 0) {
+      throw new HTTPException(404, { message: "Post not found" });
+    }
     const { error: imageDeleteError, result: imageDeleteResult } =
       await mightFail(
         db
@@ -839,6 +844,10 @@ export const postsRouter = new Hono()
   .post("/post/update", zValidator("json", updatePostSchema), async (c) => {
     const decodedUser = requireUser(c);
     const updateValues = c.req.valid("json");
+    if (updateValues.content.length > 10000)
+      throw new HTTPException(400, {
+        message: "Post content length exceeds max char limit",
+      });
     const { error: postUpdateError, result: postUpdateResult } =
       await mightFail(
         db
@@ -859,6 +868,9 @@ export const postsRouter = new Hono()
         message: "Error while updating post",
         cause: postUpdateError,
       });
+    }
+    if (postUpdateResult.length === 0) {
+      throw new HTTPException(404, { message: "Post not found" });
     }
     return c.json({ postResult: postUpdateResult[0] }, 200);
   })

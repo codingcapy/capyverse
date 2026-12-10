@@ -48,6 +48,7 @@ export function Menu(props: {
   return (
     <div
       ref={menuRef}
+      data-testid="post-menu"
       className="absolute top-12 right-2 py-2 px-5 rounded bg-[#222222] shadow-[0_0_15px_rgba(0,0,0,0.7)] z-40"
     >
       {user && props.post.userId === user.userId && (
@@ -59,6 +60,7 @@ export function Menu(props: {
               navigate({ to: `/posts/${props.post.postId}` });
               props.setShowMenu(false);
             }}
+            data-testid="menu-edit"
             className="ml-2"
           >
             Edit
@@ -113,6 +115,7 @@ export function Menu(props: {
             props.setDeleteMode(true);
             props.setShowMenu(false);
           }}
+          data-testid="menu-delete"
           className="flex py-2 hover:text-[#ffffff] cursor-pointer"
         >
           <FaRegTrashAlt size={20} className="pt-1 " />

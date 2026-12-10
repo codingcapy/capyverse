@@ -19,7 +19,10 @@ export function PostThumbnail(props: { post: EnrichedPost }) {
   const isCommunityPost = !!props.post.communityId;
 
   return (
-    <div className="mx-auto w-full md:w-[50%] 2xl:w-[750px] border-t border-[#636363]">
+    <div
+      data-testid="post-thumbnail"
+      className="mx-auto w-full md:w-[50%] 2xl:w-[750px] border-t border-[#636363]"
+    >
       <Link
         to="/posts/$postId"
         params={{
@@ -58,6 +61,7 @@ export function PostThumbnail(props: { post: EnrichedPost }) {
                 e.preventDefault();
                 setShowMenu(!showMenu);
               }}
+              data-testid="post-menu-button"
               className="absolute top-1 right-1 p-3 rounded-full hover:bg-[#575757] transition-all ease-in-out duration-300"
             >
               <FaEllipsis />

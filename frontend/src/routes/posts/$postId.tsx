@@ -11,7 +11,11 @@ import {
   useDeletePostMutation,
   useUpdatePostMutation,
 } from "../../lib/api/posts";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import useAuthStore from "../../store/AuthStore";
 import { VotesComponent } from "../../components/VotesComponent";
 import { useState } from "react";
@@ -98,6 +102,7 @@ function PostComponent() {
     useUpdatePostMutation();
   const [editContent, setEditContent] = useState(post.content);
   const router = useRouter();
+  const queryClient = useQueryClient();
   const {
     data: images,
     isLoading: imagesLoading,
@@ -105,7 +110,7 @@ function PostComponent() {
   } = useQuery(getImagesByPostIdQueryOptions(post.postId));
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const activeImage = images && images[activeImageIndex];
-  const [, setNotification] = useState("");
+  const [notification, setNotification] = useState("");
   const {
     data: community,
     isLoading: communityLoading,
@@ -159,6 +164,7 @@ function PostComponent() {
       return setNotification(
         "Comment content length max character limit is 10,000",
       );
+    setNotification("");
     if (!user) return navigate({ to: "/login" });
     createComment(
       { postId: post.postId, content: commentContent },
@@ -281,6 +287,7 @@ function PostComponent() {
               e.preventDefault();
               setShowMenu(!showMenu);
             }}
+            data-testid="post-menu-button"
             className=" absolute top-1 right-1 p-3 rounded-full hover:bg-[#575757] transition-all ease-in-out duration-300"
           >
             <FaEllipsis />
@@ -373,6 +380,8 @@ function PostComponent() {
             <div
               onClick={(e) => {
                 e.stopPropagation();
+                setNotification("");
+                setEditContent(post.content);
                 setEditPostModePointer(0);
               }}
               className="cursor-pointer px-2 py-1 rounded-full bg-[#383838]"
@@ -386,6 +395,7 @@ function PostComponent() {
                   return setNotification(
                     "Post content length max character limit is 10,000",
                   );
+                setNotification("");
                 updatePost(
                   {
                     postId: post.postId,
@@ -432,6 +442,7 @@ function PostComponent() {
         </div>
       )}
       <VotesComponent post={post} />
+      {notification && <div>{notification}</div>}
       <form
         onClick={() => {
           if (!user) navigate({ to: "/login" });
@@ -488,6 +499,10 @@ function PostComponent() {
                   {
                     onSuccess: () => {
                       router.invalidate();
+                      queryClient.invalidateQueries({
+                        queryKey: getImagesByPostIdQueryOptions(post.postId)
+                          .queryKey,
+                      });
                       setDeleteMode(false);
                       setEditContent(
                         "[This post has been deleted by the user]",

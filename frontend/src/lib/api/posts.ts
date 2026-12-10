@@ -55,6 +55,23 @@ export function getSession() {
   return getAccessToken();
 }
 
+// Every cached list that can contain a post. Used after editing or deleting a
+// post so the feeds don't keep showing its old content.
+function invalidatePostLists(queryClient: QueryClient) {
+  for (const key of [
+    "posts",
+    "new-posts",
+    "popular-posts",
+    "community-posts",
+    "community-popular-posts",
+    "recent-posts",
+    "user-posts",
+    "saved-posts",
+  ]) {
+    queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 async function createPost(args: CreatePostArgs) {
   const token = getSession();
   const res = await client.api.v0.posts.$post(
@@ -166,7 +183,7 @@ export async function getNewPostsPage({
   };
 }
 
-import type { QueryFunctionContext } from "@tanstack/react-query";
+import type { QueryClient, QueryFunctionContext } from "@tanstack/react-query";
 import { getAccessToken } from "../../services/jwt.service";
 
 export async function getNewCommunityPostsPage(ctx: QueryFunctionContext) {
@@ -335,9 +352,7 @@ export const useDeletePostMutation = (onError?: (message: string) => void) => {
       queryClient.invalidateQueries({
         queryKey: ["posts", _data.postResult.postId],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["posts"],
-      });
+      invalidatePostLists(queryClient);
     },
     onError: (error) => {
       if (onError) {

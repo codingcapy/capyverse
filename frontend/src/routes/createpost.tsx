@@ -96,6 +96,13 @@ function CreatePostPage() {
 
   useEffect(() => console.log(communities), [communities]);
 
+  // Keep the carousel index in range after an image is deleted
+  useEffect(() => {
+    if (imagesByUser && activeImageIndex > imagesByUser.length - 1) {
+      setActiveImageIndex(Math.max(imagesByUser.length - 1, 0));
+    }
+  }, [imagesByUser, activeImageIndex]);
+
   return (
     <div className="pt-20 w-[80%] lg:w-[50%] 2xl:w-[30%] mx-auto">
       <div className="text-center font-bold text-cyan-500 text-2xl mb-5">

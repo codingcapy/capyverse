@@ -162,8 +162,7 @@ test.describe("create post", () => {
       ).toHaveCount(0);
     });
 
-    // Known bug: activeImageIndex isn't clamped after deleting the last item
-    test.fixme("shows the remaining image after deleting the last one in the carousel", async ({
+    test("shows the remaining image after deleting the last one in the carousel", async ({
       page,
     }) => {
       await uploadImages(page, 2);

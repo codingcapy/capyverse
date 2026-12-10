@@ -1,4 +1,9 @@
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  test as base,
+  expect,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 import { randomUUID } from "crypto";
 import { S3Client, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 
@@ -70,8 +75,34 @@ async function deleteS3Keys(keys: string[]) {
   }
 }
 
+// Logs in through the API and returns the access token
+export async function apiLogin(request: APIRequestContext, a: Account) {
+  const res = await request.post("/api/v0/user/login", {
+    data: { email: a.email, password: a.password },
+  });
+  expect(res.status()).toBe(200);
+  const token = (await res.json()).result.token as string | null;
+  expect(token).toBeTruthy();
+  return token!;
+}
+
+// Creates a text post through the API and returns its id
+export async function createPostViaApi(
+  request: APIRequestContext,
+  token: string,
+  post: { title: string; content?: string },
+) {
+  const res = await request.post("/api/v0/posts", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { title: post.title, content: post.content ?? "", communityId: null },
+  });
+  expect(res.status()).toBe(200);
+  return (await res.json()).postResult.postId as number;
+}
+
 export const test = base.extend<{
   account: Account;
+  otherAccount: Account;
   uploadedKeys: string[];
 }>({
   // Unique fake IP per test so the rate limiters never trip
@@ -80,6 +111,13 @@ export const test = base.extend<{
   },
   // Pre-registered user, created through the API (only runs when a test asks for it)
   account: async ({ request }, use) => {
+    const account = makeAccount();
+    const res = await request.post("/api/v0/users", { data: account });
+    expect(res.status()).toBe(200);
+    await use(account);
+  },
+  // A second pre-registered user, for authorization tests
+  otherAccount: async ({ request }, use) => {
     const account = makeAccount();
     const res = await request.post("/api/v0/users", { data: account });
     expect(res.status()).toBe(200);
