@@ -11,7 +11,7 @@ export const communities = pgTable(
   "communities",
   {
     communityId: varchar("community_id").primaryKey(),
-    description: varchar("description").notNull().unique(),
+    description: varchar("description").notNull(),
     category: varchar("category").default("technology").notNull(),
     visibility: varchar("visibility").default("private").notNull(),
     mature: boolean().default(false).notNull(),

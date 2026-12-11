@@ -1,5 +1,6 @@
 import {
   infiniteQueryOptions,
+  QueryClient,
   queryOptions,
   useMutation,
   useQueryClient,
@@ -35,6 +36,19 @@ export function mapSerializedCommentToSchema(
 export type CommentCursor = {
   commentId: number;
 } | null;
+
+function invalidateCommentQueries(queryClient: QueryClient) {
+  const keys = [
+    "comments",
+    "comments-length",
+    "profile-comments",
+    "user-comments",
+    "posts",
+  ];
+  return Promise.all(
+    keys.map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
+  );
+}
 
 async function createComment(args: CreateCommentArgs) {
   const token = getSession();
@@ -75,9 +89,7 @@ export const useCreateCommentMutation = (
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createComment,
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["comments"] });
-    },
+    onSettled: () => invalidateCommentQueries(queryClient),
     onError: (error) => {
       if (onError) {
         onError(error.message);
@@ -132,14 +144,9 @@ async function deleteComment(args: DeleteCommentArgs) {
       : undefined,
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue deleting your post :( We'll look into it ASAP!";
-    console.log(args);
-    try {
-    } catch (error) {
-      console.log(error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      "There was an issue deleting your comment :( We'll look into it ASAP!",
+    );
   }
   const result = await res.json();
   return result;
@@ -151,15 +158,7 @@ export const useDeleteCommentMutation = (
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: deleteComment,
-    onSettled: (_data, _error) => {
-      if (!_data) return console.log("No data, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["comments", _data.commentResult.postId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["posts"],
-      });
-    },
+    onSettled: () => invalidateCommentQueries(queryClient),
     onError: (error) => {
       if (onError) {
         onError(error.message);
@@ -181,14 +180,9 @@ async function updateComment(args: UpdateCommentArgs) {
       : undefined,
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue updating your post :( We'll look into it ASAP!";
-    console.log(args);
-    try {
-    } catch (error) {
-      console.log(error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      "There was an issue updating your comment :( We'll look into it ASAP!",
+    );
   }
   const result = await res.json();
   return result;
@@ -200,15 +194,7 @@ export const useUpdateCommentMutation = (
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: updateComment,
-    onSettled: (_data, _error) => {
-      if (!_data) return console.log("No data, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["comments", _data.commentResult.postId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["posts"],
-      });
-    },
+    onSettled: () => invalidateCommentQueries(queryClient),
     onError: (error) => {
       if (onError) {
         onError(error.message);
@@ -251,9 +237,11 @@ export const getCommentsByUserProfileInfiniteQueryOptions = () =>
   });
 
 async function getCommentsLengthByPostId(postId: number) {
-  const res = await client.api.v0.comments.post.count[":postId"].$get({
-    param: { postId: postId.toString() },
-  });
+  const token = getSession();
+  const res = await client.api.v0.comments.post.count[":postId"].$get(
+    { param: { postId: postId.toString() } },
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
   if (!res.ok) {
     throw new Error("Error getting comments by id");
   }
@@ -271,10 +259,14 @@ async function getCommentsByUsernamePage(
   username: string,
   cursor: CommentCursor,
 ) {
-  const res = await client.api.v0.comments.user.comments[":username"].$get({
-    param: { username: username.toString() },
-    query: cursor ? { cursorCommentId: String(cursor.commentId) } : {},
-  } as any);
+  const token = getSession();
+  const res = await client.api.v0.comments.user.comments[":username"].$get(
+    {
+      param: { username: username.toString() },
+      query: cursor ? { cursorCommentId: String(cursor.commentId) } : {},
+    } as any,
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
 
   if (!res.ok) {
     throw new Error("Error getting comments by username");

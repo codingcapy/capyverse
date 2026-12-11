@@ -84,9 +84,10 @@ function PostComponent() {
     isLoading: authorLoading,
     error: authorError,
   } = useQuery(getUserByIdQueryOptions(post.userId));
+  const [notification, setNotification] = useState("");
   const [commentContent, setCommentContent] = useState("");
   const { mutate: createComment, isPending: createCommentPending } =
-    useCreateCommentMutation();
+    useCreateCommentMutation(setNotification);
   const navigate = useNavigate();
   const [commentMode, setCommentMode] = useState(false);
   const comments = commentsPages?.pages.flatMap((page) => page.comments) ?? [];
@@ -110,7 +111,6 @@ function PostComponent() {
   } = useQuery(getImagesByPostIdQueryOptions(post.postId));
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const activeImage = images && images[activeImageIndex];
-  const [notification, setNotification] = useState("");
   const {
     data: community,
     isLoading: communityLoading,
@@ -160,6 +160,8 @@ function PostComponent() {
   function handleCreateComment(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (createCommentPending) return;
+    if (!commentContent.trim())
+      return setNotification("Comment can't be empty");
     if (commentContent.length > 10000)
       return setNotification(
         "Comment content length max character limit is 10,000",
@@ -449,6 +451,7 @@ function PostComponent() {
           setCommentMode(true);
         }}
         onSubmit={handleCreateComment}
+        data-testid="comment-form"
         className={`pl-5 py-2 my-5 ${commentMode ? "rounded-2xl" : "rounded-full"} border border-[#5c5c5c] w-full hover:bg-[#383838] hover:border-[#818181] transition-all ease-in-out duration-300`}
       >
         <input
@@ -466,6 +469,8 @@ function PostComponent() {
               onClick={(e) => {
                 e.stopPropagation();
                 setCommentMode(false);
+                setCommentContent("");
+                setNotification("");
               }}
               className="cursor-pointer px-2 py-1 rounded-full bg-[#383838]"
             >

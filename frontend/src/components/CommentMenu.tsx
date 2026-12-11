@@ -11,12 +11,11 @@ export function CommentMenu(props: {
   comment: Comment;
   setDeleteMode: Dispatch<SetStateAction<boolean>>;
   setShowMenu: Dispatch<SetStateAction<boolean>>;
-  setCommentContent: Dispatch<SetStateAction<string>>;
+  onEdit?: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const { user } = useAuthStore();
   const { setEditCommentModePointer } = usePostStore();
-  const navigate = useNavigate();
 
   function handleClickOutside(event: MouseEvent) {
     if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -32,21 +31,26 @@ export function CommentMenu(props: {
   return (
     <div
       ref={menuRef}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       className="absolute top-12 right-2 py-2 px-5 rounded bg-[#222222] shadow-[0_0_15px_rgba(0,0,0,0.7)] z-40"
     >
       {user && props.comment.userId === user.userId && (
-        <div className="flex py-2 hover:text-[#ffffff] cursor-pointer">
+        <div
+          data-testid="comment-menu-edit"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setEditCommentModePointer(props.comment.commentId);
+            props.setShowMenu(false);
+            props.onEdit?.();
+          }}
+          className="flex py-2 hover:text-[#ffffff] cursor-pointer"
+        >
           <FiEdit2 size={20} className="pt-1" />
-          <div
-            onClick={() => {
-              setEditCommentModePointer(props.comment.commentId);
-              props.setCommentContent(props.comment.content || "");
-              props.setShowMenu(false);
-            }}
-            className="ml-2"
-          >
-            Edit
-          </div>
+          <div className="ml-2">Edit</div>
         </div>
       )}
       <div className="flex py-2 hover:text-[#ffffff] cursor-pointer">
@@ -61,6 +65,7 @@ export function CommentMenu(props: {
             props.setDeleteMode(true);
             props.setShowMenu(false);
           }}
+          data-testid="comment-menu-delete"
           className="flex py-2 hover:text-[#ffffff] cursor-pointer"
         >
           <FaRegTrashAlt size={20} className="pt-1 " />

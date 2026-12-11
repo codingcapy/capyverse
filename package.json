@@ -10,7 +10,8 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "drizzle-kit": "^0.31.11"
   },
   "peerDependencies": {
     "typescript": "^5"
@@ -22,7 +23,6 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/pg": "^8.15.6",
     "dotenv": "^17.2.3",
-    "drizzle-kit": "^0.31.6",
     "drizzle-orm": "^0.44.7",
     "drizzle-zod": "^0.8.3",
     "hono": "^4.10.4",

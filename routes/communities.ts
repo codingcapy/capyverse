@@ -107,7 +107,7 @@ export const communitiesRouter = new Hono()
       });
     }
     if (communitiesQueryResult.length > 0)
-      throw new HTTPException(401, {
+      throw new HTTPException(409, {
         message: "Community ID already exists",
         cause: Error(),
       });
@@ -127,8 +127,8 @@ export const communitiesRouter = new Hono()
           .returning(),
       );
     if (communityInsertError) {
-      console.log("Error while creating community");
-      console.log(communityInsertError);
+      console.error("Error while creating community");
+      console.error(communityInsertError);
       throw new HTTPException(500, {
         message: "Error while creating community",
         cause: communityInsertError,
@@ -148,11 +148,11 @@ export const communitiesRouter = new Hono()
         .returning(),
     );
     if (communityUserInsertError) {
-      console.log("Error while creating community user");
-      console.log(communityUserInsertResult);
+      console.error("Error while creating community user");
+      console.error(communityUserInsertError);
       throw new HTTPException(500, {
         message: "Error while creating community user",
-        cause: communityUserInsertResult,
+        cause: communityUserInsertError,
       });
     }
     return c.json({ communityResult: communityInsertResult[0] }, 200);
@@ -491,6 +491,22 @@ export const communitiesRouter = new Hono()
   .post("/join", zValidator("json", joinCommunitySchema), async (c) => {
     const decodedUser = requireUser(c);
     const insertValues = c.req.valid("json");
+    const { result: target, error: targetError } = await mightFail(
+      db
+        .select({ visibility: communitiesTable.visibility })
+        .from(communitiesTable)
+        .where(eq(communitiesTable.communityId, insertValues.communityId))
+        .limit(1),
+    );
+    if (targetError) {
+      throw new HTTPException(500, { message: "Error fetching community" });
+    }
+    if (!target[0]) {
+      throw new HTTPException(404, { message: "Community not found" });
+    }
+    if (target[0].visibility === "private") {
+      throw new HTTPException(403, { message: "This community is private" });
+    }
     const { result: communitiesQueryResult, error: communitiesQueryError } =
       await mightFail(
         db
@@ -510,7 +526,7 @@ export const communitiesRouter = new Hono()
       });
     }
     if (communitiesQueryResult.length > 0)
-      throw new HTTPException(401, {
+      throw new HTTPException(409, {
         message: "User is already in community",
         cause: Error(),
       });
@@ -524,11 +540,11 @@ export const communitiesRouter = new Hono()
         .returning(),
     );
     if (communityUserInsertError) {
-      console.log("Error while creating community user");
-      console.log(communityUserInsertResult);
+      console.error("Error while creating community user");
+      console.error(communityUserInsertError);
       throw new HTTPException(500, {
         message: "Error while creating community user",
-        cause: communityUserInsertResult,
+        cause: communityUserInsertError,
       });
     }
     return c.json({ communityResult: communityUserInsertResult[0] }, 200);

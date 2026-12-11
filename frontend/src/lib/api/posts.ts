@@ -112,12 +112,7 @@ export const useCreatePostMutation = (onError?: (message: string) => void) => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: createPost,
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["posts"] });
-      queryClient.invalidateQueries({ queryKey: ["community-posts"] });
-      queryClient.invalidateQueries({ queryKey: ["community-popular-posts"] });
-      queryClient.invalidateQueries({ queryKey: ["popular-posts"] });
-    },
+    onSettled: () => invalidatePostLists(queryClient),
     onError: (error) => {
       if (onError) {
         onError(error.message);
@@ -145,7 +140,7 @@ async function getPosts() {
 }
 
 export function getPostsQueryOptions() {
-  queryOptions({
+  return queryOptions({
     queryKey: ["posts"],
     queryFn: () => getPosts(),
   });
@@ -397,6 +392,7 @@ export const useUpdatePostMutation = (onError?: (message: string) => void) => {
       queryClient.invalidateQueries({
         queryKey: ["posts", _data.postResult.postId],
       });
+      invalidatePostLists(queryClient);
     },
     onError: (error) => {
       if (onError) {
@@ -482,6 +478,7 @@ export const useSavePostMutation = (onError?: (message: string) => void) => {
       queryClient.invalidateQueries({
         queryKey: ["posts"],
       });
+      invalidatePostLists(queryClient);
     },
     onError: (error) => {
       if (onError) {
@@ -492,9 +489,11 @@ export const useSavePostMutation = (onError?: (message: string) => void) => {
 };
 
 async function getSavedPostsByUserId(userId: string) {
-  const res = await client.api.v0.posts.saved[":userId"].$get({
-    param: { userId: userId.toString() },
-  });
+  const token = getSession();
+  const res = await client.api.v0.posts.saved[":userId"].$get(
+    { param: { userId: userId.toString() } },
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
 
   if (!res.ok) {
     throw new Error("Error getting saved posts by user id");
@@ -588,6 +587,7 @@ export const useUnsavePostMutation = (onError?: (message: string) => void) => {
       queryClient.invalidateQueries({
         queryKey: ["posts"],
       });
+      invalidatePostLists(queryClient);
     },
     onError: (error) => {
       if (onError) {
@@ -625,10 +625,14 @@ async function getPostsByUsernamePage(
   username: string,
   cursor: UserPostCursor,
 ) {
-  const res = await client.api.v0.posts.user.posts[":username"].$get({
-    param: { username: username.toString() },
-    query: cursor ? { cursorPostId: String(cursor.postId) } : {},
-  } as any);
+  const token = getSession();
+  const res = await client.api.v0.posts.user.posts[":username"].$get(
+    {
+      param: { username: username.toString() },
+      query: cursor ? { cursorPostId: String(cursor.postId) } : {},
+    } as any,
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
 
   if (!res.ok) {
     throw new Error("Error getting posts by user id");

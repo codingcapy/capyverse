@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import useAuthStore from "../store/AuthStore";
 import defaultProfile from "/capypaul01.jpg";
 import { displayDate } from "../lib/utils";
@@ -15,7 +15,7 @@ export function CommentThumbnail(props: { comment: Comment }) {
   const { user } = useAuthStore();
   const [showMenu, setShowMenu] = useState(false);
   const [deleteMode, setDeleteMode] = useState(false);
-  const [commentContent, setCommentContent] = useState("");
+  const navigate = useNavigate();
   const { mutate: deleteComment, isPending: deleteCommentPending } =
     useDeleteCommentMutation();
   const {
@@ -28,6 +28,7 @@ export function CommentThumbnail(props: { comment: Comment }) {
     <div
       key={props.comment.commentId}
       className="mx-auto w-full md:w-[50%] 2xl:w-[750px] border-t border-[#636363]"
+      data-testid={`comment-thumbnail-${props.comment.commentId}`}
     >
       {posterLoading ? (
         <div>Loading...</div>
@@ -53,16 +54,19 @@ export function CommentThumbnail(props: { comment: Comment }) {
                 <div className="px-1">•</div>
                 <div>{displayDate(props.comment.createdAt)}</div>
               </div>
-              <div
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  setShowMenu(!showMenu);
-                }}
-                className="absolute top-1 right-1 p-3 rounded-full hover:bg-[#575757] transition-all ease-in-out duration-300"
-              >
-                <FaEllipsis />
-              </div>
+              {props.comment.status !== "deleted" && (
+                <div
+                  data-testid="comment-menu-button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    setShowMenu(!showMenu);
+                  }}
+                  className="absolute top-1 right-1 p-3 rounded-full hover:bg-[#575757] transition-all ease-in-out duration-300"
+                >
+                  <FaEllipsis />
+                </div>
+              )}
             </div>
             <div>{props.comment.content}</div>
             <CommentVotesComponent comment={props.comment} />
@@ -71,7 +75,12 @@ export function CommentThumbnail(props: { comment: Comment }) {
                 comment={props.comment}
                 setDeleteMode={setDeleteMode}
                 setShowMenu={setShowMenu}
-                setCommentContent={setCommentContent}
+                onEdit={() =>
+                  navigate({
+                    to: "/posts/$postId",
+                    params: { postId: props.comment.postId.toString() },
+                  })
+                }
               />
             )}
           </div>

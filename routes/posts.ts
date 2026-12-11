@@ -16,6 +16,7 @@ import {
   ne,
   sql,
   or,
+  lt,
 } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -77,6 +78,51 @@ export function optionalUser(c: Context) {
     };
   } catch {
     return null;
+  }
+}
+
+export const membershipOn = (userId?: string) =>
+  and(
+    eq(communityUsersTable.communityId, postsTable.communityId),
+    userId ? eq(communityUsersTable.userId, userId) : sql`false`,
+    eq(communityUsersTable.status, "active"),
+  );
+
+export const visiblePost = () =>
+  or(
+    isNull(postsTable.communityId),
+    ne(communitiesTable.visibility, "private"),
+    isNotNull(communityUsersTable.userId),
+  );
+
+async function assertCanPostIn(communityId: string, userId: string) {
+  const { result, error } = await mightFail(
+    db
+      .select({
+        visibility: communitiesTable.visibility,
+        memberUserId: communityUsersTable.userId,
+      })
+      .from(communitiesTable)
+      .leftJoin(
+        communityUsersTable,
+        and(
+          eq(communityUsersTable.communityId, communitiesTable.communityId),
+          eq(communityUsersTable.userId, userId),
+          eq(communityUsersTable.status, "active"),
+        ),
+      )
+      .where(eq(communitiesTable.communityId, communityId))
+      .limit(1),
+  );
+  if (error) {
+    throw new HTTPException(500, { message: "Error checking membership" });
+  }
+  const community = result[0];
+  if (!community) {
+    throw new HTTPException(404, { message: "Community not found" });
+  }
+  if (community.visibility === "private" && !community.memberUserId) {
+    throw new HTTPException(403, { message: "This community is private" });
   }
 }
 
@@ -147,6 +193,7 @@ export const postsRouter = new Hono()
         userId: true,
         postId: true,
         status: true,
+        score: true,
         createdAt: true,
       }),
     ),
@@ -163,6 +210,8 @@ export const postsRouter = new Hono()
           message: "Post title length exceeds max char limit",
           cause: Error(),
         });
+      if (insertValues.communityId)
+        await assertCanPostIn(insertValues.communityId, decodedUser.id);
       const { error: postInsertError, result: postInsertResult } =
         await mightFail(
           db
@@ -232,6 +281,7 @@ export const postsRouter = new Hono()
           and(
             eq(communityUsersTable.communityId, postsTable.communityId),
             user ? eq(communityUsersTable.userId, user.id) : sql`false`,
+            eq(communityUsersTable.status, "active"),
           ),
         )
         .where(
@@ -306,6 +356,7 @@ export const postsRouter = new Hono()
           and(
             eq(communityUsersTable.communityId, postsTable.communityId),
             user ? eq(communityUsersTable.userId, user.id) : sql`false`,
+            eq(communityUsersTable.status, "active"),
           ),
         )
         .where(
@@ -351,6 +402,7 @@ export const postsRouter = new Hono()
     });
   })
   .get("/user/:userId", async (c) => {
+    const viewer = optionalUser(c);
     const userId = c.req.param("userId");
     const limit = Math.min(Number(c.req.query("limit") ?? 20), 50);
     const cursorPostId = c.req.query("cursorPostId");
@@ -369,11 +421,8 @@ export const postsRouter = new Hono()
             communitiesTable,
             eq(postsTable.communityId, communitiesTable.communityId),
           )
-          .where(
-            cursorWhere
-              ? and(cursorWhere, eq(postsTable.userId, userId))
-              : eq(postsTable.userId, userId),
-          )
+          .leftJoin(communityUsersTable, membershipOn(viewer?.id))
+          .where(and(cursorWhere, eq(postsTable.userId, userId), visiblePost()))
           .orderBy(desc(postsTable.postId))
           .limit(limit + 1),
       );
@@ -411,6 +460,7 @@ export const postsRouter = new Hono()
   })
   .get("/user/posts/:username", async (c) => {
     const username = c.req.param("username");
+    const viewer = optionalUser(c);
     const { result: users, error: userError } = await mightFail(
       db
         .select({ userId: usersTable.userId })
@@ -446,13 +496,15 @@ export const postsRouter = new Hono()
           communitiesTable,
           eq(postsTable.communityId, communitiesTable.communityId),
         )
+        .leftJoin(communityUsersTable, membershipOn(viewer?.id))
         .where(
-          cursorPostId
-            ? and(
-                sql`${postsTable.postId} < ${Number(cursorPostId)}`,
-                eq(postsTable.userId, user.userId),
-              )
-            : eq(postsTable.userId, user.userId),
+          and(
+            cursorPostId
+              ? lt(postsTable.postId, Number(cursorPostId))
+              : undefined,
+            eq(postsTable.userId, user.userId),
+            visiblePost(),
+          ),
         )
         .orderBy(desc(postsTable.postId))
         .limit(limit + 1),
@@ -509,6 +561,7 @@ export const postsRouter = new Hono()
           and(
             eq(communityUsersTable.communityId, postsTable.communityId),
             user ? eq(communityUsersTable.userId, user.id) : sql`false`,
+            eq(communityUsersTable.status, "active"),
           ),
         )
         .where(visibilityFilter)
@@ -547,6 +600,7 @@ export const postsRouter = new Hono()
           and(
             eq(communityUsersTable.communityId, postsTable.communityId),
             user ? eq(communityUsersTable.userId, user.id) : sql`false`,
+            eq(communityUsersTable.status, "active"),
           ),
         )
         .where(eq(postsTable.postId, postId))
@@ -919,10 +973,14 @@ export const postsRouter = new Hono()
   })
   .get("/saved/:userId", async (c) => {
     const userId = c.req.param("userId");
+    const viewer = requireUser(c);
+    if (viewer.id !== userId) {
+      throw new HTTPException(403, { message: "Forbidden" });
+    }
     const limit = Math.min(Number(c.req.query("limit") ?? 20), 50);
     const cursorCreatedAt = c.req.query("cursorCreatedAt");
     const cursorWhere = cursorCreatedAt
-      ? sql`${savedPostsTable.createdAt} < ${new Date(cursorCreatedAt)}`
+      ? lt(savedPostsTable.createdAt, new Date(cursorCreatedAt))
       : undefined;
     const { result: savedPostsResult, error: savedPostsError } =
       await mightFail(
@@ -938,10 +996,9 @@ export const postsRouter = new Hono()
             communitiesTable,
             eq(postsTable.communityId, communitiesTable.communityId),
           )
+          .leftJoin(communityUsersTable, membershipOn(viewer.id))
           .where(
-            cursorWhere
-              ? and(cursorWhere, eq(savedPostsTable.userId, userId))
-              : eq(savedPostsTable.userId, userId),
+            and(cursorWhere, eq(savedPostsTable.userId, userId), visiblePost()),
           )
           .orderBy(desc(savedPostsTable.createdAt))
           .limit(limit + 1),

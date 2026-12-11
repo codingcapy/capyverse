@@ -16,7 +16,7 @@ const scryptAsync = promisify(scrypt);
 const ACCESS_TOKEN_TTL = "15 minutes";
 const REFRESH_TOKEN_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const ROTATION_GRACE_MS = 10 * 1000;
-const REFRESH_COOKIE = "refresh_token";
+const REFRESH_COOKIE = "capyverse_refresh_token";
 const REFRESH_COOKIE_PATH = "/api/v0/user";
 
 export async function verifyPassword(hash: string, password: string) {
