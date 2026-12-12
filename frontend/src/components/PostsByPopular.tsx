@@ -27,11 +27,6 @@ export function PostsByPopular() {
   useEffect(() => {
     if (!loadMoreRef.current || !hasNextPage) return;
     const observer = new IntersectionObserver(([entry]) => {
-      console.log({
-        isIntersecting: entry.isIntersecting,
-        boundingClientRect: entry.boundingClientRect,
-        rootBounds: entry.rootBounds,
-      });
       if (entry.isIntersecting) {
         fetchNextPage();
       }

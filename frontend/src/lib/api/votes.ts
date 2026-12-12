@@ -14,6 +14,17 @@ type UpdateVoteArgs = ArgumentTypes<
   typeof client.api.v0.votes.update.$post
 >[0]["json"];
 
+async function getErrorMessage(res: Response, fallback: string) {
+  const text = await res.text().catch(() => "");
+  try {
+    const body = JSON.parse(text);
+    if (typeof body?.message === "string") return body.message;
+  } catch {
+    // plain-text error body
+  }
+  return text && text.length <= 200 ? text : fallback;
+}
+
 async function createVote(args: CreateVoteArgs) {
   const token = getSession();
   const res = await client.api.v0.votes.$post(
@@ -27,21 +38,12 @@ async function createVote(args: CreateVoteArgs) {
       : undefined,
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue creating your vote :( We'll look into it ASAP!";
-    try {
-      const errorResponse = await res.json();
-      if (
-        errorResponse &&
-        typeof errorResponse === "object" &&
-        "message" in errorResponse
-      ) {
-        errorMessage = String(errorResponse.message);
-      }
-    } catch (error) {
-      console.error("Failed to parse error response:", error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      await getErrorMessage(
+        res,
+        "There was an issue creating your vote :( We'll look into it ASAP!",
+      ),
+    );
   }
   const result = await res.json();
   if (!result.vote) {
@@ -89,14 +91,12 @@ async function updateVote(args: UpdateVoteArgs) {
       : undefined,
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue updating your vote :( We'll look into it ASAP!";
-    console.log(args);
-    try {
-    } catch (error) {
-      console.log(error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      await getErrorMessage(
+        res,
+        "There was an issue updating your vote :( We'll look into it ASAP!",
+      ),
+    );
   }
   const { vote } = await res.json();
   return vote;

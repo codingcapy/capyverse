@@ -1,5 +1,4 @@
 import { zValidator } from "@hono/zod-validator";
-import { createInsertSchema } from "drizzle-zod";
 import { Hono } from "hono";
 import { votes as votesTable } from "../schemas/votes";
 import { posts as postsTable } from "../schemas/posts";
@@ -7,179 +6,146 @@ import { comments as commentsTable } from "../schemas/comments";
 import { mightFail } from "might-fail";
 import { db } from "../db";
 import { HTTPException } from "hono/http-exception";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import z from "zod";
 import { assertIsParsableInt, requireUser } from "./posts";
 
-const updateVoteSchema = z.object({
-  voteId: z.number(),
-  value: z.number(),
+// -1 = downvote, 0 = vote removed, 1 = upvote
+const voteValueSchema = z.number().int().min(-1).max(1);
+
+const createVoteSchema = z.object({
+  postId: z.number().int(),
+  commentId: z.number().int().nullish(),
+  value: voteValueSchema,
 });
 
+const updateVoteSchema = z.object({
+  voteId: z.number().int(),
+  value: voteValueSchema,
+});
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// Keeps the denormalized score on the post or comment in sync with its votes
+async function applyScoreDelta(
+  tx: Tx,
+  target: { postId: number; commentId: number | null },
+  delta: number,
+) {
+  if (delta === 0) return;
+  if (target.commentId !== null) {
+    await tx
+      .update(commentsTable)
+      .set({ score: sql`${commentsTable.score} + ${delta}` })
+      .where(eq(commentsTable.commentId, target.commentId));
+  } else {
+    await tx
+      .update(postsTable)
+      .set({ score: sql`${postsTable.score} + ${delta}` })
+      .where(eq(postsTable.postId, target.postId));
+  }
+}
+
+function toHttpException(error: Error, message: string) {
+  return error instanceof HTTPException
+    ? error
+    : new HTTPException(500, { message, cause: error });
+}
+
 export const votesRouter = new Hono()
-  .post(
-    "/",
-    zValidator(
-      "json",
-      createInsertSchema(votesTable).omit({
-        status: true,
-        createdAt: true,
-        userId: true,
+  .post("/", zValidator("json", createVoteSchema), async (c) => {
+    const decodedUser = requireUser(c);
+    const { postId, value } = c.req.valid("json");
+    const commentId = c.req.valid("json").commentId ?? null;
+
+    const { result: vote, error } = await mightFail(
+      db.transaction(async (tx) => {
+        const [post] = await tx
+          .select({ postId: postsTable.postId })
+          .from(postsTable)
+          .where(eq(postsTable.postId, postId))
+          .limit(1);
+        if (!post) {
+          throw new HTTPException(404, { message: "Post not found" });
+        }
+        if (commentId !== null) {
+          const [comment] = await tx
+            .select({ commentId: commentsTable.commentId })
+            .from(commentsTable)
+            .where(
+              and(
+                eq(commentsTable.commentId, commentId),
+                eq(commentsTable.postId, postId),
+              ),
+            )
+            .limit(1);
+          if (!comment) {
+            throw new HTTPException(404, { message: "Comment not found" });
+          }
+        }
+        const [existing] = await tx
+          .select({ voteId: votesTable.voteId })
+          .from(votesTable)
+          .where(
+            and(
+              eq(votesTable.userId, decodedUser.id),
+              eq(votesTable.postId, postId),
+              commentId === null
+                ? isNull(votesTable.commentId)
+                : eq(votesTable.commentId, commentId),
+            ),
+          )
+          .limit(1);
+        if (existing) {
+          throw new HTTPException(409, { message: "Vote already exists" });
+        }
+        const [inserted] = await tx
+          .insert(votesTable)
+          .values({ postId, commentId, value, userId: decodedUser.id })
+          .returning();
+        await applyScoreDelta(tx, { postId, commentId }, value);
+        return inserted!;
       }),
-    ),
-    async (c) => {
-      const decodedUser = requireUser(c);
-      const insertValues = c.req.valid("json");
-      if (
-        insertValues.commentId !== null &&
-        insertValues.commentId !== undefined
-      ) {
-        const { result: votesQueryResult, error: votesQueryError } =
-          await mightFail(
-            db
-              .select()
-              .from(votesTable)
-              .where(
-                and(
-                  eq(votesTable.userId, decodedUser.id),
-                  eq(votesTable.postId, insertValues.postId),
-                  eq(votesTable.commentId, insertValues.commentId),
-                ),
-              ),
-          );
-        if (votesQueryError) {
-          throw new HTTPException(500, {
-            message: "Error occurred when fetching vote",
-            cause: votesQueryError,
-          });
-        }
-        if (votesQueryResult.length > 0) {
-          throw new HTTPException(500, {
-            message: "Vote already exists",
-            cause: votesQueryError,
-          });
-        }
-      } else {
-        const { result: votesQueryResult, error: votesQueryError } =
-          await mightFail(
-            db
-              .select()
-              .from(votesTable)
-              .where(
-                and(
-                  eq(votesTable.userId, decodedUser.id),
-                  eq(votesTable.postId, insertValues.postId),
-                  isNull(votesTable.commentId),
-                ),
-              ),
-          );
-        if (votesQueryError) {
-          throw new HTTPException(500, {
-            message: "Error occurred when fetching vote",
-            cause: votesQueryError,
-          });
-        }
-        if (votesQueryResult.length > 0) {
-          throw new HTTPException(500, {
-            message: "Vote already exists",
-            cause: votesQueryError,
-          });
-        }
-      }
-      const { error: voteInsertError, result: voteInsertResult } =
-        await mightFail(
-          db
-            .insert(votesTable)
-            .values({ ...insertValues, userId: decodedUser.id })
-            .returning(),
-        );
-      if (voteInsertError) {
-        console.log("Error while creating vote");
-        console.log(voteInsertError);
-        throw new HTTPException(500, {
-          message: "Error while creating vote",
-          cause: voteInsertError,
-        });
-      }
-      // Update denormalized score
-      const scoreValue = insertValues.value ?? 0;
-      if (scoreValue !== 0) {
-        if (
-          insertValues.commentId !== null &&
-          insertValues.commentId !== undefined
-        ) {
-          await db
-            .update(commentsTable)
-            .set({ score: sql`${commentsTable.score} + ${scoreValue}` })
-            .where(eq(commentsTable.commentId, insertValues.commentId));
-        } else {
-          await db
-            .update(postsTable)
-            .set({ score: sql`${postsTable.score} + ${scoreValue}` })
-            .where(eq(postsTable.postId, insertValues.postId));
-        }
-      }
-      return c.json({ vote: voteInsertResult[0] }, 200);
-    },
-  )
+    );
+    if (error) {
+      throw toHttpException(error, "Error while creating vote");
+    }
+    return c.json({ vote }, 200);
+  })
   .post("/update", zValidator("json", updateVoteSchema), async (c) => {
     const decodedUser = requireUser(c);
-    const { voteId, value: newValue } = c.req.valid("json");
-    // Fetch old vote to compute score delta
-    const { result: oldVotes, error: oldVoteError } = await mightFail(
-      db
-        .select()
-        .from(votesTable)
-        .where(
-          and(
-            eq(votesTable.voteId, voteId),
-            eq(votesTable.userId, decodedUser.id),
-          ),
-        )
-        .limit(1),
-    );
-    if (oldVoteError) {
-      throw new HTTPException(500, { message: "Error fetching vote" });
-    }
-    const oldVote = oldVotes[0];
-    if (!oldVote) {
-      throw new HTTPException(404, { message: "Vote not found" });
-    }
-    const delta = (newValue ?? 0) - (oldVote.value ?? 0);
-    const { error: voteUpdateError, result: voteUpdateResult } =
-      await mightFail(
-        db
-          .update(votesTable)
-          .set({ value: newValue })
+    const { voteId, value } = c.req.valid("json");
+
+    const { result: vote, error } = await mightFail(
+      db.transaction(async (tx) => {
+        // Lock the row so concurrent updates can't apply the same delta twice
+        const [oldVote] = await tx
+          .select()
+          .from(votesTable)
           .where(
             and(
               eq(votesTable.voteId, voteId),
               eq(votesTable.userId, decodedUser.id),
             ),
           )
-          .returning(),
-      );
-    if (voteUpdateError) {
-      throw new HTTPException(500, {
-        message: "Error while updating vote",
-        cause: voteUpdateError,
-      });
+          .limit(1)
+          .for("update");
+        if (!oldVote) {
+          throw new HTTPException(404, { message: "Vote not found" });
+        }
+        const [updated] = await tx
+          .update(votesTable)
+          .set({ value })
+          .where(eq(votesTable.voteId, voteId))
+          .returning();
+        await applyScoreDelta(tx, oldVote, value - (oldVote.value ?? 0));
+        return updated!;
+      }),
+    );
+    if (error) {
+      throw toHttpException(error, "Error while updating vote");
     }
-    // Apply score delta to post or comment
-    if (delta !== 0) {
-      if (oldVote.commentId !== null) {
-        await db
-          .update(commentsTable)
-          .set({ score: sql`${commentsTable.score} + ${delta}` })
-          .where(eq(commentsTable.commentId, oldVote.commentId));
-      } else {
-        await db
-          .update(postsTable)
-          .set({ score: sql`${postsTable.score} + ${delta}` })
-          .where(eq(postsTable.postId, oldVote.postId));
-      }
-    }
-    return c.json({ vote: voteUpdateResult[0] }, 200);
+    return c.json({ vote }, 200);
   })
   .get("/post/summary/:postId", async (c) => {
     const postId = assertIsParsableInt(c.req.param("postId"));

@@ -24,116 +24,68 @@ export function CommentVotesComponent(props: { comment: Comment }) {
     data: userVote,
     isLoading: userVoteLoading,
     error: userVoteError,
-  } = useQuery(
-    getUserVoteByCommentIdQueryOptions(
+  } = useQuery({
+    ...getUserVoteByCommentIdQueryOptions(
       props.comment.commentId,
-      (user && user.userId) || "",
+      user?.userId ?? "",
     ),
-  );
+    enabled: !!user,
+  });
 
-  function handleSubmitVote(
-    e: React.MouseEvent<HTMLDivElement>,
-    comment: Comment,
-    value: number,
-  ) {
+  const currentValue = userVote?.value ?? 0;
+  const isPending = createVotePending || updateVotePending;
+  const pendingClass = isPending ? "opacity-50" : "";
+
+  // Clicking the arrow that is already active removes the vote (value 0)
+  function handleVote(e: React.MouseEvent<HTMLDivElement>, clicked: 1 | -1) {
     e.preventDefault();
     e.stopPropagation();
-    if (createVotePending || updateVotePending) return;
+    if (isPending) return;
     if (!user) {
       navigate({ to: "/login" });
       return;
     }
-    if (userVote && userVote.voted) {
+    if (userVoteLoading || userVoteError) return;
+    const value = currentValue === clicked ? 0 : clicked;
+    if (userVote?.voted) {
       updateVote({ voteId: userVote.voteId!, value });
     } else {
       createVote({
-        postId: comment.postId,
-        commentId: comment.commentId,
+        postId: props.comment.postId,
+        commentId: props.comment.commentId,
         value,
       });
     }
   }
 
   return (
-    <div>
+    <div data-testid="comment-votes">
       <div className="flex w-fit rounded-full py-1 justify-center">
-        {user ? (
-          userVoteLoading ? (
-            <>Loading...</>
-          ) : userVoteError ? (
-            <>Error</>
-          ) : userVote ? (
-            userVote.value === 1 ? (
-              <div
-                onClick={(e) => handleSubmitVote(e, props.comment, 0)}
-                className="pr-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? "..." : <PiArrowFatUpFill size={20} />}
-              </div>
-            ) : (
-              <div
-                onClick={(e) => handleSubmitVote(e, props.comment, 1)}
-                className="pr-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {createVotePending ? "..." : <PiArrowFatUp size={20} />}
-              </div>
-            )
+        <div
+          data-testid="vote-up"
+          data-active={currentValue === 1}
+          onClick={(e) => handleVote(e, 1)}
+          className={`pr-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300 ${pendingClass}`}
+        >
+          {currentValue === 1 ? (
+            <PiArrowFatUpFill size={20} />
           ) : (
-            <div
-              onClick={(e) => handleSubmitVote(e, props.comment, 1)}
-              className="pr-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-            >
-              {createVotePending ? "..." : <PiArrowFatUp size={20} />}
-            </div>
-          )
-        ) : (
-          <div
-            onClick={(e) => handleSubmitVote(e, props.comment, 1)}
-            className="pr-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-          >
             <PiArrowFatUp size={20} />
-          </div>
-        )}
-
-        <div className="">{props.comment.score ?? 0}</div>
-
-        {user ? (
-          userVoteLoading ? (
-            <>Loading...</>
-          ) : userVoteError ? (
-            <>Error</>
-          ) : userVote ? (
-            userVote.value === -1 ? (
-              <div
-                onClick={(e) => handleSubmitVote(e, props.comment, 0)}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? "..." : <PiArrowFatDownFill size={20} />}
-              </div>
-            ) : (
-              <div
-                onClick={(e) => handleSubmitVote(e, props.comment, -1)}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? "..." : <PiArrowFatDown size={20} />}
-              </div>
-            )
+          )}
+        </div>
+        <div data-testid="vote-score">{props.comment.score ?? 0}</div>
+        <div
+          data-testid="vote-down"
+          data-active={currentValue === -1}
+          onClick={(e) => handleVote(e, -1)}
+          className={`px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300 ${pendingClass}`}
+        >
+          {currentValue === -1 ? (
+            <PiArrowFatDownFill size={20} />
           ) : (
-            <div
-              onClick={(e) => handleSubmitVote(e, props.comment, -1)}
-              className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-            >
-              {createVotePending ? "..." : <PiArrowFatDown size={20} />}
-            </div>
-          )
-        ) : (
-          <div
-            onClick={(e) => handleSubmitVote(e, props.comment, -1)}
-            className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-          >
             <PiArrowFatDown size={20} />
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

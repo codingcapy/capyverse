@@ -100,6 +100,22 @@ export async function createPostViaApi(
   return (await res.json()).postResult.postId as number;
 }
 
+// Creates a comment through the API and returns its id
+export async function createCommentViaApi(
+  request: APIRequestContext,
+  token: string,
+  postId: number,
+  content: string,
+  parentCommentId?: number,
+) {
+  const res = await request.post("/api/v0/comments", {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { postId, content, parentCommentId },
+  });
+  expect(res.status()).toBe(200);
+  return (await res.json()).comment[0].commentId as number;
+}
+
 export const test = base.extend<{
   account: Account;
   otherAccount: Account;

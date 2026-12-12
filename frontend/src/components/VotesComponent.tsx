@@ -29,166 +29,69 @@ export function VotesComponent(props: { post: Post }) {
     data: userVote,
     isLoading: userVoteLoading,
     error: userVoteError,
-  } = useQuery(
-    getUserVoteByPostIdQueryOptions(
-      props.post.postId,
-      (user && user.userId) || "",
-    ),
-  );
+  } = useQuery({
+    ...getUserVoteByPostIdQueryOptions(props.post.postId, user?.userId ?? ""),
+    enabled: !!user,
+  });
 
-  function handleSubmitVote(
-    e: React.MouseEvent<HTMLDivElement>,
-    post: Post,
-    value: number,
-  ) {
+  const currentValue = userVote?.value ?? 0;
+  const isPending = createVotePending || updateVotePending;
+  const arrowClass = `px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300 ${
+    isPending ? "opacity-50" : ""
+  }`;
+
+  // Clicking the arrow that is already active removes the vote (value 0)
+  function handleVote(e: React.MouseEvent<HTMLDivElement>, clicked: 1 | -1) {
     e.preventDefault();
     e.stopPropagation();
-    if (createVotePending || updateVotePending) return;
+    if (isPending) return;
     if (!user) {
       navigate({ to: "/login" });
       return;
     }
-    if (userVote && userVote.voted) {
-      updateVote({ voteId: userVote.voteId, value });
-    } else if (user) {
-      createVote({
-        postId: post.postId,
-        value,
-      });
+    if (userVoteLoading || userVoteError) return;
+    const value = currentValue === clicked ? 0 : clicked;
+    if (userVote?.voted) {
+      updateVote({ voteId: userVote.voteId!, value });
     } else {
-      navigate({ to: "/login" });
+      createVote({ postId: props.post.postId, value });
     }
   }
 
   return (
-    <div>
+    <div data-testid="post-votes">
       <div className="flex bg-[#3e3e3e] w-fit rounded-full py-1 justify-center">
-        {user ? (
-          userVoteLoading ? (
-            <>Loading...</>
-          ) : userVoteError ? (
-            <>Error loading user vote</>
-          ) : userVote ? (
-            userVote.value === 1 ? (
-              <div
-                onClick={(e) => {
-                  handleSubmitVote(e, props.post, 0);
-                }}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? (
-                  "Updating..."
-                ) : (
-                  <PiArrowFatUpFill size={20} />
-                )}
-              </div>
-            ) : (
-              <div
-                onClick={(e) => {
-                  handleSubmitVote(e, props.post, 1);
-                }}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                <PiArrowFatUp size={20} />
-              </div>
-            )
+        <div
+          data-testid="vote-up"
+          data-active={currentValue === 1}
+          onClick={(e) => handleVote(e, 1)}
+          className={arrowClass}
+        >
+          {currentValue === 1 ? (
+            <PiArrowFatUpFill size={20} />
           ) : (
-            <div
-              onClick={(e) => {
-                handleSubmitVote(e, props.post, 1);
-              }}
-              className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-            >
-              {createVotePending ? "Voting..." : <PiArrowFatUp size={20} />}
-            </div>
-          )
-        ) : (
-          <div
-            onClick={(e) => {
-              handleSubmitVote(e, props.post, 1);
-            }}
-            className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-          >
-            {createVotePending ? "Voting..." : <PiArrowFatUp size={20} />}
-          </div>
-        )}
-        <div className="font-semibold">
-          {votesSummaryLoading ? (
-            <div>Loading...</div>
-          ) : votesSummaryError ? (
-            <div>Error loading votes</div>
-          ) : votesSummary ? (
-            votesSummary.score
-          ) : (
-            0
+            <PiArrowFatUp size={20} />
           )}
         </div>
-        {user ? (
-          userVoteLoading ? (
-            <>Loading...</>
-          ) : userVoteError ? (
-            <>Error loading user vote</>
-          ) : userVote ? (
-            userVote.value === -1 ? (
-              <div
-                onClick={(e) => {
-                  handleSubmitVote(e, props.post, 0);
-                }}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? (
-                  "Updating..."
-                ) : (
-                  <PiArrowFatDownFill size={20} />
-                )}
-              </div>
-            ) : userVote.value === 0 ? (
-              <div
-                onClick={(e) => {
-                  handleSubmitVote(e, props.post, -1);
-                }}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? (
-                  "Updating..."
-                ) : (
-                  <PiArrowFatDown size={20} />
-                )}
-              </div>
-            ) : (
-              <div
-                onClick={(e) => {
-                  handleSubmitVote(e, props.post, -1);
-                }}
-                className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-              >
-                {updateVotePending ? (
-                  "Updating..."
-                ) : (
-                  <PiArrowFatDown size={20} />
-                )}
-              </div>
-            )
+        <div data-testid="vote-score" className="font-semibold">
+          {votesSummaryLoading
+            ? "Loading..."
+            : votesSummaryError
+              ? "Error loading votes"
+              : (votesSummary?.score ?? 0)}
+        </div>
+        <div
+          data-testid="vote-down"
+          data-active={currentValue === -1}
+          onClick={(e) => handleVote(e, -1)}
+          className={arrowClass}
+        >
+          {currentValue === -1 ? (
+            <PiArrowFatDownFill size={20} />
           ) : (
-            <div
-              onClick={(e) => {
-                handleSubmitVote(e, props.post, -1);
-              }}
-              className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-            >
-              {createVotePending ? "Voting..." : <PiArrowFatDown size={20} />}
-            </div>
-          )
-        ) : (
-          <div
-            onClick={(e) => {
-              handleSubmitVote(e, props.post, -1);
-            }}
-            className="px-2 cursor-pointer hover:text-cyan-500 transition-all ease-in-out duration-300"
-          >
-            {createVotePending ? "Voting..." : <PiArrowFatDown size={20} />}
-          </div>
-        )}
+            <PiArrowFatDown size={20} />
+          )}
+        </div>
       </div>
     </div>
   );

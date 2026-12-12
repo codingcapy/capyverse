@@ -7,6 +7,7 @@ import {
   apiLogin,
   createPostViaApi,
   type Account,
+  createCommentViaApi,
 } from "./fixtures";
 import { openPost } from "./post-helpers";
 
@@ -14,21 +15,6 @@ const DELETED = "[This comment has been deleted by the user]";
 const TOO_LONG = "Comment content length max character limit is 10,000";
 
 const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-
-async function createCommentViaApi(
-  request: APIRequestContext,
-  token: string,
-  postId: number,
-  content: string,
-  parentCommentId?: number,
-) {
-  const res = await request.post("/api/v0/comments", {
-    headers: auth(token),
-    data: { postId, content, parentCommentId },
-  });
-  expect(res.status()).toBe(200);
-  return (await res.json()).comment[0].commentId as number;
-}
 
 // A fresh post with one comment, both owned by `account`
 async function seed(request: APIRequestContext, account: Account) {
