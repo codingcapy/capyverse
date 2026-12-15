@@ -38,6 +38,7 @@ function CommunitiesPage() {
                 params={{
                   communityId: community.communityId,
                 }}
+                data-testid="community-list-link"
               >
                 <div className="flex hover:text-cyan-500 transition-all ease-in-out duration-300">
                   <img

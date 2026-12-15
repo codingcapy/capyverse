@@ -17,6 +17,13 @@ import defaultProfile from "/capypaul01.jpg";
 type MembersMode = "mods" | "members";
 type EditMode = "none" | "description" | "visibility" | "mature" | "inviteMod";
 
+type Visibility = "public" | "restricted" | "private";
+
+// The DB column is a plain varchar, so narrow it before sending it to the API
+function asVisibility(value: string): Visibility {
+  return value === "restricted" || value === "private" ? value : "public";
+}
+
 export const Route = createFileRoute("/mod/$communityId")({
   component: CommunityModTools,
 });
@@ -51,8 +58,8 @@ function CommunityModTools() {
   const [descriptionContent, setDescriptionContent] = useState(
     community ? community.description : "",
   );
-  const [visibility, setVisibility] = useState(
-    community ? community.visibility : "public",
+  const [visibility, setVisibility] = useState<Visibility>(
+    community ? asVisibility(community.visibility) : "public",
   );
   const [matureContent, setMatureContent] = useState(
     community ? community.mature : false,
@@ -63,8 +70,9 @@ function CommunityModTools() {
     useUpdateVisibilityMutation();
   const { mutate: updateDescription, isPending: updateDescriptionPending } =
     useUpdateDescriptionMutation();
+  const [inviteError, setInviteError] = useState("");
   const { mutate: inviteMod, isPending: inviteModPending } =
-    useInviteModeratorMutation();
+    useInviteModeratorMutation(setInviteError);
   const [inviteModContent, setInviteModContent] = useState("");
 
   const moderators =
@@ -86,7 +94,7 @@ function CommunityModTools() {
   useEffect(() => {
     if (community) {
       setDescriptionContent(community.description);
-      setVisibility(community.visibility);
+      setVisibility(asVisibility(community.visibility));
       setMatureContent(community.mature);
     }
   }, [community]);
@@ -108,8 +116,14 @@ function CommunityModTools() {
             <div className="flex justify-between max-w-[700px] 2xl:max-w-[1000px]">
               <div className="mr-10">Description</div>
               <div className="flex">
-                <div className="line-clamp-1 mr-2">{community.description}</div>
                 <div
+                  data-testid="mod-description"
+                  className="line-clamp-1 mr-2"
+                >
+                  {community.description}
+                </div>
+                <div
+                  data-testid="mod-edit-description"
                   onClick={() => setEditMode("description")}
                   className="rotate-270 hover:bg-[#666666] p-2 rounded-full cursor-pointer"
                 >
@@ -120,8 +134,11 @@ function CommunityModTools() {
             <div className="flex justify-between max-w-[700px] 2xl:max-w-[1000px]">
               <div className="">Community Type</div>
               <div className="flex">
-                <div className="capitalize mr-2">{community.visibility}</div>
+                <div data-testid="mod-visibility" className="capitalize mr-2">
+                  {community.visibility}
+                </div>
                 <div
+                  data-testid="mod-edit-visibility"
                   onClick={() => setEditMode("visibility")}
                   className="rotate-270 hover:bg-[#666666] p-2 rounded-full cursor-pointer"
                 >
@@ -132,8 +149,11 @@ function CommunityModTools() {
             <div className="flex justify-between max-w-[700px] 2xl:max-w-[1000px]">
               <div className="">Mature (18+)</div>
               <div className="flex">
-                <div className="mr-2">{community.mature ? "On" : "Off"}</div>
+                <div data-testid="mod-mature" className="mr-2">
+                  {community.mature ? "On" : "Off"}
+                </div>
                 <div
+                  data-testid="mod-edit-mature"
                   onClick={() => setEditMode("mature")}
                   className="rotate-270 hover:bg-[#666666] p-2 rounded-full cursor-pointer"
                 >
@@ -145,12 +165,14 @@ function CommunityModTools() {
           <div className="text-3xl font-bold">Mods & Members</div>
           <div className="my-5 flex">
             <div
+              data-testid="mod-tab-mods"
               onClick={() => setMembersMode("mods")}
               className={`pr-2 cursor-pointer ${membersMode === "mods" && "underline font-bold"}`}
             >
               Moderators
             </div>
             <div
+              data-testid="mod-tab-members"
               onClick={() => setMembersMode("members")}
               className={`px-2 cursor-pointer ${membersMode === "members" && "underline font-bold"}`}
             >
@@ -159,7 +181,11 @@ function CommunityModTools() {
           </div>
           {membersMode === "mods" && (
             <div
-              onClick={() => setEditMode("inviteMod")}
+              data-testid="invite-mod-button"
+              onClick={() => {
+                setInviteError("");
+                setEditMode("inviteMod");
+              }}
               className="mb-5 w-[130px] text-center py-1 rounded-full bg-cyan-600 hover:bg-cyan-500 transition-all ease-in-out duration-300 cursor-pointer"
             >
               + Invite Mod
@@ -195,7 +221,9 @@ function CommunityModTools() {
                             alt=""
                             className="w-6 h-6 rounded-full object-cover object-center"
                           />
-                          <div className="ml-2">{m.username}</div>
+                          <div data-testid="member-username" className="ml-2">
+                            {m.username}
+                          </div>
                         </div>
                       </Link>
                       <div>{createdAt.toLocaleString()}</div>
@@ -229,7 +257,9 @@ function CommunityModTools() {
                         alt=""
                         className="w-6 h-6 rounded-full object-cover object-center"
                       />
-                      <div className="ml-2">{m.username}</div>
+                      <div data-testid="member-username" className="ml-2">
+                        {m.username}
+                      </div>
                     </div>
                   </Link>
                   <div>{createdAt.toLocaleString()}</div>
@@ -269,6 +299,8 @@ function CommunityModTools() {
                   <textarea
                     className="bg-[#444444] p-3 mx-auto mb-5 w-full rounded-xl"
                     value={descriptionContent}
+                    maxLength={500}
+                    data-testid="mod-description-input"
                     onChange={(e) => setDescriptionContent(e.target.value)}
                   />
                   <div className="flex justify-end">
@@ -311,6 +343,7 @@ function CommunityModTools() {
                 <form className="flex flex-col">
                   <div className="text-2xl mb-5">Mature (18+)</div>
                   <div
+                    data-testid="mature-toggle"
                     onClick={() => setMatureContent(!matureContent)}
                     className=""
                   >
@@ -371,6 +404,7 @@ function CommunityModTools() {
                 <form action="" className="flex flex-col">
                   <div className="text-2xl mb-5">Visibility</div>
                   <div
+                    data-testid="visibility-option-public"
                     onClick={() => setVisibility("public")}
                     className={`p-2 cursor-pointer ${visibility === "public" && "bg-[#555555]"}`}
                   >
@@ -380,6 +414,7 @@ function CommunityModTools() {
                     </div>
                   </div>
                   <div
+                    data-testid="visibility-option-restricted"
                     onClick={() => setVisibility("restricted")}
                     className={`p-2 cursor-pointer ${visibility === "restricted" && "bg-[#555555]"}`}
                   >
@@ -389,6 +424,7 @@ function CommunityModTools() {
                     </div>
                   </div>
                   <div
+                    data-testid="visibility-option-private"
                     onClick={() => setVisibility("private")}
                     className={`p-2 cursor-pointer mb-5 ${visibility === "private" && "bg-[#555555]"}`}
                   >
@@ -401,7 +437,7 @@ function CommunityModTools() {
                     <div
                       onClick={() => {
                         setEditMode("none");
-                        setVisibility(community.visibility);
+                        setVisibility(asVisibility(community.visibility));
                       }}
                       className="mx-1 bg-[#444444] hover:bg-[#555555] px-2 py-1 rounded-full cursor-pointer transition-all ease-in-out duration-300"
                     >
@@ -435,7 +471,14 @@ function CommunityModTools() {
             <div className="">
               <div className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-[#222222] p-6 rounded shadow-lg w-[90%] max-w-md  z-100">
                 <form action="" className="flex flex-col">
-                  <div className="text-2xl mb-5">Invite Mod</div>
+                  {inviteError && (
+                    <div
+                      data-testid="invite-mod-error"
+                      className="mb-3 text-red-400"
+                    >
+                      {inviteError}
+                    </div>
+                  )}
                   <input
                     type="text"
                     placeholder="Username"

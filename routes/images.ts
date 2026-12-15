@@ -26,6 +26,7 @@ const s3Client = new S3Client({
 
 const ALLOWED_FILE_TYPES = ["jpeg", "jpg", "png", "gif", "webp"];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
+const COMMUNITY_MAX_FILE_SIZE = 2 * 1024 * 1024; // 2MB
 
 type UploadResponse =
   | {
@@ -145,17 +146,60 @@ export const imagesRouter = new Hono()
       }
     },
   )
+  .post(
+    "/community-upload",
+    zValidator("form", z.object({ file: z.instanceof(File) })),
+    async (c) => {
+      requireUser(c);
+      const { file } = c.req.valid("form");
+      const extension = file.type.split("/")[1] || "";
+      if (
+        !file.type.startsWith("image/") ||
+        !ALLOWED_FILE_TYPES.includes(extension)
+      ) {
+        return c.json<UploadResponse>(
+          { success: false, error: "Invalid file type" },
+          400,
+        );
+      }
+      if (file.size > COMMUNITY_MAX_FILE_SIZE) {
+        return c.json<UploadResponse>(
+          { success: false, error: "File too large" },
+          400,
+        );
+      }
+      try {
+        const env = process.env.NODE_ENV || "dev";
+        const key = `${env}/images/${randomUUID()}-${Date.now()}.${extension}`;
+        await s3Client.send(
+          new PutObjectCommand({
+            Bucket: process.env.AWS_IMAGE_BUCKET_NAME!,
+            Key: key,
+            Body: Buffer.from(await file.arrayBuffer()),
+            ContentType: file.type,
+          }),
+        );
+        return c.json<UploadResponse>({
+          success: true,
+          cloudFrontUrl: `${process.env.AWS_CLOUDFRONT_URL}/${key}`,
+        });
+      } catch (error) {
+        console.error("Error uploading community image:", error);
+        return c.json<UploadResponse>(
+          { success: false, error: "Failed to upload file" },
+          500,
+        );
+      }
+    },
+  )
   .get("/:postId", async (c) => {
-    const postId = c.req.param("postId");
-    if (!postId) {
-      return c.json({ error: "postId parameter is required." }, 400);
+    const postId = Number(c.req.param("postId"));
+    if (!Number.isInteger(postId)) {
+      return c.json({ error: "postId must be a number." }, 400);
     }
     const { result: imagesQueryResult, error: imagesQueryError } =
       await mightFail(
-        db
-          .select()
-          .from(imagesTable)
-          .where(eq(imagesTable.postId, Number(postId))),
+        db.select().from(imagesTable).where(eq(imagesTable.postId, postId)),
       );
     if (imagesQueryError) {
       throw new HTTPException(500, {
@@ -206,7 +250,12 @@ export const imagesRouter = new Hono()
       await mightFail(
         db
           .delete(imagesTable)
-          .where(eq(imagesTable.imageId, Number(deleteValues.imageId)))
+          .where(
+            and(
+              eq(imagesTable.imageId, Number(deleteValues.imageId)),
+              eq(imagesTable.userId, decodedUser.id),
+            ),
+          )
           .returning(),
       );
     if (imageDeleteError) {
@@ -241,7 +290,12 @@ export const imagesRouter = new Hono()
           db
             .update(imagesTable)
             .set({ postId: updateValues.postId, posted: true })
-            .where(eq(imagesTable.imageId, Number(updateValues.imageId)))
+            .where(
+              and(
+                eq(imagesTable.imageId, Number(updateValues.imageId)),
+                eq(imagesTable.userId, decodedUser.id),
+              ),
+            )
             .returning(),
         );
       if (imageUpdateError) {

@@ -3,6 +3,7 @@ import {
   queryOptions,
   useMutation,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { Community } from "@server/schemas/communities";
 import { ArgumentTypes, client, ExtractData } from "./client";
@@ -44,9 +45,15 @@ type UpdateSettingsArgs = ArgumentTypes<
   typeof client.api.v0.communities.update.settings.$post
 >[0]["json"];
 
+type InviteModeratorArgs = ArgumentTypes<
+  typeof client.api.v0.communities.moderators.invite.$post
+>[0]["json"];
+
 type CommunityUsersCursor = {
   communityUserId: number;
 } | null;
+
+export type CommunitiesCursor = string | null;
 
 export function mapSerializedCommunityToSchema(
   serialized: SerializeCommunity,
@@ -57,40 +64,73 @@ export function mapSerializedCommunityToSchema(
   };
 }
 
-async function createCommunity(args: CreateCommunityArgs) {
+function authInit() {
   const token = getSession();
-  const res = await client.api.v0.communities.$post(
-    { json: args },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
-  );
-  if (!res.ok) {
-    let errorMessage =
-      "There was an issue creating your community :( We'll look into it ASAP!";
+  return token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
+}
+
+// The server answers errors with plain text (HTTPException) or JSON, so accept both
+async function readErrorMessage(
+  res: { text(): Promise<string> },
+  fallback: string,
+) {
+  try {
+    const text = await res.text();
     try {
-      const errorResponse = await res.json();
-      if (
-        errorResponse &&
-        typeof errorResponse === "object" &&
-        "message" in errorResponse
-      ) {
-        errorMessage = String(errorResponse.message);
-      }
-    } catch (error) {
-      console.error("Failed to parse error response:", error);
+      const parsed = JSON.parse(text);
+      return typeof parsed?.message === "string" ? parsed.message : fallback;
+    } catch {
+      return text && text.length < 200 ? text : fallback;
     }
-    throw new Error(errorMessage);
+  } catch {
+    return fallback;
   }
-  const result = await res.json();
-  if (!result.communityResult) {
-    throw new Error("Invalid response from server");
+}
+
+function invalidateCommunity(queryClient: QueryClient, communityId: string) {
+  queryClient.invalidateQueries({ queryKey: ["community", communityId] });
+  queryClient.invalidateQueries({ queryKey: ["communities"] });
+  queryClient.invalidateQueries({ queryKey: ["user-communities"] });
+}
+
+function invalidateMembership(queryClient: QueryClient, communityId: string) {
+  invalidateCommunity(queryClient, communityId);
+  queryClient.invalidateQueries({ queryKey: ["moderators", communityId] });
+  queryClient.invalidateQueries({ queryKey: ["members", communityId] });
+}
+
+// Uploads a community icon/banner and returns its CloudFront URL
+export async function uploadCommunityImage(file: File) {
+  const res = await client.api.v0.images["community-upload"].$post(
+    { form: { file } },
+    authInit(),
+  );
+  const body = (await res.json().catch(() => null)) as {
+    success?: boolean;
+    cloudFrontUrl?: string;
+    error?: unknown;
+  } | null;
+  if (!res.ok || !body?.success || !body.cloudFrontUrl) {
+    throw new Error(
+      typeof body?.error === "string" ? body.error : "Image upload failed",
+    );
   }
-  return result.communityResult;
+  return body.cloudFrontUrl;
+}
+
+async function createCommunity(args: CreateCommunityArgs) {
+  const res = await client.api.v0.communities.$post({ json: args }, authInit());
+  if (!res.ok) {
+    throw new Error(
+      await readErrorMessage(
+        res,
+        "There was an issue creating your community :( We'll look into it ASAP!",
+      ),
+    );
+  }
+  const { communityResult } = await res.json();
+  if (!communityResult) throw new Error("Invalid response from server");
+  return communityResult;
 }
 
 export const useCreateCommunityMutation = (
@@ -100,25 +140,18 @@ export const useCreateCommunityMutation = (
   return useMutation({
     mutationFn: createCommunity,
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["commmunities"] });
+      queryClient.invalidateQueries({ queryKey: ["communities"] });
+      queryClient.invalidateQueries({ queryKey: ["user-communities"] });
     },
-    onError: (error) => {
-      if (onError) {
-        onError(error.message);
-      }
-    },
+    onError: (error) => onError?.(error.message),
   });
 };
-
-export type CommunitiesCursor = string | null;
 
 async function getCommunities(cursor: CommunitiesCursor) {
   const res = await client.api.v0.communities.$get({
     query: cursor ? { cursor } : {},
   });
-  if (!res.ok) {
-    throw new Error("Error getting communities");
-  }
+  if (!res.ok) throw new Error("Error getting communities");
   const { communities, nextCursor } = await res.json();
   return {
     communities: communities.map(mapSerializedCommunityToSchema),
@@ -135,22 +168,11 @@ export const getCommunitiesInfiniteQueryOptions = () =>
   });
 
 async function getCommunityById(communityId: string) {
-  const token = getSession();
   const res = await client.api.v0.communities[":communityId"].$get(
-    {
-      param: { communityId },
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    { param: { communityId } },
+    authInit(),
   );
-  if (!res.ok) {
-    throw new Error("Error getting community by id");
-  }
+  if (!res.ok) throw new Error("Error getting community by id");
   const { community } = await res.json();
   return mapSerializedCommunityToSchema(community as SerializeCommunity);
 }
@@ -163,23 +185,11 @@ export const getCommunityByIdQueryOptions = (communityId: string) =>
   });
 
 async function getCommunitiesByUserId(userId: string) {
-  const token = getSession();
   const res = await client.api.v0.communities.user[":userId"].$get(
-    {
-      param: { userId: userId.toString() },
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    { param: { userId: userId.toString() } },
+    authInit(),
   );
-
-  if (!res.ok) {
-    throw new Error("Error getting saved posts by user id");
-  }
+  if (!res.ok) throw new Error("Error getting communities by user id");
   const { communities } = await res.json();
   return communities;
 }
@@ -192,39 +202,21 @@ export const getCommunitiesByUserIdQueryOptions = (userId: string | null) =>
   });
 
 async function joinCommunity(args: JoinCommunityArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.join.$post(
     { json: args },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    authInit(),
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue joining the community :( We'll look into it ASAP!";
-    try {
-      const errorResponse = await res.json();
-      if (
-        errorResponse &&
-        typeof errorResponse === "object" &&
-        "message" in errorResponse
-      ) {
-        errorMessage = String(errorResponse.message);
-      }
-    } catch (error) {
-      console.error("Failed to parse error response:", error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      await readErrorMessage(
+        res,
+        "There was an issue joining the community :( We'll look into it ASAP!",
+      ),
+    );
   }
-  const result = await res.json();
-  if (!result.communityResult) {
-    throw new Error("Invalid response from server");
-  }
-  return result.communityResult;
+  const { communityResult } = await res.json();
+  if (!communityResult) throw new Error("Invalid response from server");
+  return communityResult;
 }
 
 export const useJoinCommunityMutation = (
@@ -233,56 +225,28 @@ export const useJoinCommunityMutation = (
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: joinCommunity,
-    onSettled: (args) => {
-      queryClient.invalidateQueries({
-        queryKey: ["user-communities", args?.userId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["commmunities", args?.communityId],
-      });
-    },
-    onError: (error) => {
-      if (onError) {
-        onError(error.message);
-      }
-    },
+    onSettled: (_data, _error, vars) =>
+      invalidateMembership(queryClient, vars.communityId),
+    onError: (error) => onError?.(error.message),
   });
 };
 
 async function leaveCommunity(args: LeaveCommunityArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.leave.$post(
     { json: args },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    authInit(),
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue leaving the community :( We'll look into it ASAP!";
-    try {
-      const errorResponse = await res.json();
-      if (
-        errorResponse &&
-        typeof errorResponse === "object" &&
-        "message" in errorResponse
-      ) {
-        errorMessage = String(errorResponse.message);
-      }
-    } catch (error) {
-      console.error("Failed to parse error response:", error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      await readErrorMessage(
+        res,
+        "There was an issue leaving the community :( We'll look into it ASAP!",
+      ),
+    );
   }
-  const result = await res.json();
-  if (!result.communityResult) {
-    throw new Error("Invalid response from server");
-  }
-  return result.communityResult;
+  const { communityResult } = await res.json();
+  if (!communityResult) throw new Error("Invalid response from server");
+  return communityResult;
 }
 
 export const useLeaveCommunityMutation = (
@@ -291,30 +255,18 @@ export const useLeaveCommunityMutation = (
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: leaveCommunity,
-    onSettled: (args) => {
-      queryClient.invalidateQueries({
-        queryKey: ["user-communities", args?.userId],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["commmunities", args?.communityId],
-      });
-    },
-    onError: (error) => {
-      if (onError) {
-        onError(error.message);
-      }
-    },
+    onSettled: (_data, _error, vars) =>
+      invalidateMembership(queryClient, vars.communityId),
+    onError: (error) => onError?.(error.message),
   });
 };
 
 async function getModerators(communityId: string) {
-  const res = await client.api.v0.communities.moderators[":communityId"].$get({
-    param: { communityId: communityId.toString() },
-  });
-
-  if (!res.ok) {
-    throw new Error("Error getting moderators");
-  }
+  const res = await client.api.v0.communities.moderators[":communityId"].$get(
+    { param: { communityId: communityId.toString() } },
+    authInit(),
+  );
+  if (!res.ok) throw new Error("Error getting moderators");
   const { moderators } = await res.json();
   return moderators;
 }
@@ -329,21 +281,18 @@ async function getModeratorsPage(
   communityId: string,
   cursor: CommunityUsersCursor,
 ) {
-  const res = await client.api.v0.communities.moderators[":communityId"].$get({
-    param: { communityId: communityId.toString() },
-    query: cursor
-      ? { cursorCommunityUserId: String(cursor.communityUserId) }
-      : {},
-  } as any);
-
-  if (!res.ok) {
-    throw new Error("Error getting moderators");
-  }
+  const res = await client.api.v0.communities.moderators[":communityId"].$get(
+    {
+      param: { communityId: communityId.toString() },
+      query: cursor
+        ? { cursorCommunityUserId: String(cursor.communityUserId) }
+        : {},
+    } as any,
+    authInit(),
+  );
+  if (!res.ok) throw new Error("Error getting moderators");
   const { moderators, nextCursor } = await res.json();
-  return {
-    moderators,
-    nextCursor: nextCursor ?? null,
-  };
+  return { moderators, nextCursor: nextCursor ?? null };
 }
 
 export const getModeratorsInfiniteQueryOptions = (communityId: string) =>
@@ -354,36 +303,12 @@ export const getModeratorsInfiniteQueryOptions = (communityId: string) =>
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
 
-async function updateIcon(args: UpdateIconArgs) {
-  const token = getSession();
-  const res = await client.api.v0.communities.update.icon.$post(
-    {
-      json: args,
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
-  );
-  if (!res.ok) {
-    throw new Error("Error updating community icon.");
-  }
-  const { newCommunity } = await res.json();
-  console.log(newCommunity);
-  return newCommunity;
-}
-
 async function getMembers(communityId: string) {
-  const res = await client.api.v0.communities.members[":communityId"].$get({
-    param: { communityId: communityId.toString() },
-  });
-
-  if (!res.ok) {
-    throw new Error("Error getting members");
-  }
+  const res = await client.api.v0.communities.members[":communityId"].$get(
+    { param: { communityId: communityId.toString() } },
+    authInit(),
+  );
+  if (!res.ok) throw new Error("Error getting members");
   const { members } = await res.json();
   return members;
 }
@@ -398,21 +323,18 @@ async function getMembersPage(
   communityId: string,
   cursor: CommunityUsersCursor,
 ) {
-  const res = await client.api.v0.communities.members[":communityId"].$get({
-    param: { communityId: communityId.toString() },
-    query: cursor
-      ? { cursorCommunityUserId: String(cursor.communityUserId) }
-      : {},
-  } as any);
-
-  if (!res.ok) {
-    throw new Error("Error getting members");
-  }
+  const res = await client.api.v0.communities.members[":communityId"].$get(
+    {
+      param: { communityId: communityId.toString() },
+      query: cursor
+        ? { cursorCommunityUserId: String(cursor.communityUserId) }
+        : {},
+    } as any,
+    authInit(),
+  );
+  if (!res.ok) throw new Error("Error getting members");
   const { members, nextCursor } = await res.json();
-  return {
-    members,
-    nextCursor: nextCursor ?? null,
-  };
+  return { members, nextCursor: nextCursor ?? null };
 }
 
 export const getMembersInfiniteQueryOptions = (communityId: string) =>
@@ -423,196 +345,121 @@ export const getMembersInfiniteQueryOptions = (communityId: string) =>
     getNextPageParam: (lastPage) => lastPage.nextCursor,
   });
 
-export const useUpdateIconMutation = () => {
+function useCommunityUpdateMutation<
+  TArgs extends { communityId: string },
+  TResult,
+>(
+  mutationFn: (args: TArgs) => Promise<TResult>,
+  onError?: (message: string) => void,
+) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: updateIcon,
-    onSettled: (args) => {
-      if (!args) return console.log("no args, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["community", args.communityId],
-      });
-    },
+    mutationFn,
+    onSettled: (_data, _error, vars) =>
+      invalidateCommunity(queryClient, vars.communityId),
+    onError: (error) => onError?.(error.message),
   });
-};
+}
+
+async function updateIcon(args: UpdateIconArgs) {
+  const res = await client.api.v0.communities.update.icon.$post(
+    { json: args },
+    authInit(),
+  );
+  if (!res.ok) {
+    throw new Error(
+      await readErrorMessage(res, "Error updating community icon."),
+    );
+  }
+  return (await res.json()).newCommunity;
+}
+
+export const useUpdateIconMutation = (onError?: (message: string) => void) =>
+  useCommunityUpdateMutation(updateIcon, onError);
 
 async function updateDescription(args: UpdateDescriptionArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.update.description.$post(
-    {
-      json: args,
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    { json: args },
+    authInit(),
   );
   if (!res.ok) {
-    throw new Error("Error updating community description.");
+    throw new Error(
+      await readErrorMessage(res, "Error updating community description."),
+    );
   }
-  const { newCommunity } = await res.json();
-  console.log(newCommunity);
-  return newCommunity;
+  return (await res.json()).newCommunity;
 }
 
-export const useUpdateDescriptionMutation = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: updateDescription,
-    onSettled: (args) => {
-      if (!args) return console.log("no args, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["community", args.communityId],
-      });
-    },
-  });
-};
+export const useUpdateDescriptionMutation = (
+  onError?: (message: string) => void,
+) => useCommunityUpdateMutation(updateDescription, onError);
 
 async function updateSettings(args: UpdateSettingsArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.update.settings.$post(
-    {
-      json: args,
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    { json: args },
+    authInit(),
   );
   if (!res.ok) {
-    throw new Error("Error updating community description.");
+    throw new Error(
+      await readErrorMessage(res, "Error updating community settings."),
+    );
   }
-  const { newCommunity } = await res.json();
-  console.log(newCommunity);
-  return newCommunity;
+  return (await res.json()).newCommunity;
 }
 
-export const useUpdateSettingsMutation = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: updateSettings,
-    onSettled: (args) => {
-      if (!args) return console.log("no args, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["community", args.communityId],
-      });
-    },
-  });
-};
+export const useUpdateSettingsMutation = (
+  onError?: (message: string) => void,
+) => useCommunityUpdateMutation(updateSettings, onError);
 
 async function updateVisibility(args: UpdateVisibilityArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.update.visibility.$post(
-    {
-      json: args,
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    { json: args },
+    authInit(),
   );
   if (!res.ok) {
-    throw new Error("Error updating community visibility.");
+    throw new Error(
+      await readErrorMessage(res, "Error updating community visibility."),
+    );
   }
-  const { newCommunity } = await res.json();
-  console.log(newCommunity);
-  return newCommunity;
+  return (await res.json()).newCommunity;
 }
 
-export const useUpdateVisibilityMutation = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: updateVisibility,
-    onSettled: (args) => {
-      if (!args) return console.log("no args, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["community", args.communityId],
-      });
-    },
-  });
-};
+export const useUpdateVisibilityMutation = (
+  onError?: (message: string) => void,
+) => useCommunityUpdateMutation(updateVisibility, onError);
 
 async function updateMature(args: UpdateMatureArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.update.mature.$post(
-    {
-      json: args,
-    },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    { json: args },
+    authInit(),
   );
   if (!res.ok) {
-    throw new Error("Error updating community mature.");
+    throw new Error(
+      await readErrorMessage(res, "Error updating community mature setting."),
+    );
   }
-  const { newCommunity } = await res.json();
-  return newCommunity;
+  return (await res.json()).newCommunity;
 }
 
-export const useUpdateMatureMutation = () => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: updateMature,
-    onSettled: (args) => {
-      if (!args) return console.log("no args, returning");
-      queryClient.invalidateQueries({
-        queryKey: ["community", args.communityId],
-      });
-    },
-  });
-};
-
-type InviteModeratorArgs = ArgumentTypes<
-  typeof client.api.v0.communities.moderators.invite.$post
->[0]["json"];
+export const useUpdateMatureMutation = (onError?: (message: string) => void) =>
+  useCommunityUpdateMutation(updateMature, onError);
 
 async function inviteModerator(args: InviteModeratorArgs) {
-  const token = getSession();
   const res = await client.api.v0.communities.moderators.invite.$post(
     { json: args },
-    token
-      ? {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      : undefined,
+    authInit(),
   );
   if (!res.ok) {
-    let errorMessage =
-      "There was an issue joining the community :( We'll look into it ASAP!";
-    try {
-      const errorResponse = await res.json();
-      if (
-        errorResponse &&
-        typeof errorResponse === "object" &&
-        "message" in errorResponse
-      ) {
-        errorMessage = String(errorResponse.message);
-      }
-    } catch (error) {
-      console.error("Failed to parse error response:", error);
-    }
-    throw new Error(errorMessage);
+    throw new Error(
+      await readErrorMessage(
+        res,
+        "There was an issue inviting that moderator :( We'll look into it ASAP!",
+      ),
+    );
   }
-  const result = await res.json();
-  if (!result.communityResult) {
-    throw new Error("Invalid response from server");
-  }
-  return result.communityResult;
+  const { communityResult } = await res.json();
+  if (!communityResult) throw new Error("Invalid response from server");
+  return communityResult;
 }
 
 export const useInviteModeratorMutation = (
@@ -621,18 +468,14 @@ export const useInviteModeratorMutation = (
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: inviteModerator,
-    onSettled: () => {
+    onSettled: (_data, _error, vars) => {
       queryClient.invalidateQueries({
-        queryKey: ["moderators"],
+        queryKey: ["moderators", vars.communityId],
       });
       queryClient.invalidateQueries({
-        queryKey: ["members"],
+        queryKey: ["members", vars.communityId],
       });
     },
-    onError: (error) => {
-      if (onError) {
-        onError(error.message);
-      }
-    },
+    onError: (error) => onError?.(error.message),
   });
 };

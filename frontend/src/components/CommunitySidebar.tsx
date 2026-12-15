@@ -23,7 +23,9 @@ export function CommunitySidebar(props: { community: Community }) {
   const [matureContent, setMatureContent] = useState(
     props.community.mature || false,
   );
-  const [visibility, setVisibility] = useState(props.community.visibility);
+  const [visibility, setVisibility] = useState(
+    props.community.visibility as "public" | "restricted" | "private",
+  );
 
   function handleUpdateDescription(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();

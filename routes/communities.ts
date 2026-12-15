@@ -11,6 +11,7 @@ import { communityUsers as communityUsersTable } from "../schemas/communityusers
 import z from "zod";
 import { users as usersTable } from "../schemas/users";
 import { LRUCache } from "../cache";
+import { deleteImageFromS3 } from "./images";
 
 // Cache up to 500 community records for 5 minutes
 const communityCache = new LRUCache<
@@ -18,30 +19,113 @@ const communityCache = new LRUCache<
   typeof communitiesTable.$inferSelect
 >(500, 5 * 60 * 1000);
 
+function isHostedImageUrl(url: string) {
+  const base = process.env.AWS_CLOUDFRONT_URL;
+  return !!base && url.startsWith(`${base}/`);
+}
+
+function isUniqueViolation(error: unknown) {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return e?.code === "23505" || e?.cause?.code === "23505";
+}
+
+// Loads a community (cache first) and enforces the private-community rule.
+// Used by every read endpoint so they can't drift apart.
+async function getVisibleCommunity(c: Context, communityId: string) {
+  const user = optionalUser(c);
+  let community = communityCache.get(communityId);
+  if (!community) {
+    const { result, error } = await mightFail(
+      db
+        .select()
+        .from(communitiesTable)
+        .where(eq(communitiesTable.communityId, communityId))
+        .limit(1),
+    );
+    if (error) {
+      throw new HTTPException(500, {
+        message: "Error occurred when fetching community",
+        cause: error,
+      });
+    }
+    if (!result[0]) {
+      throw new HTTPException(404, { message: "Community not found" });
+    }
+    community = result[0];
+    communityCache.set(communityId, community);
+  }
+  if (community.visibility === "private") {
+    if (!user) {
+      throw new HTTPException(403, { message: "This community is private" });
+    }
+    const { result: membership, error: membershipError } = await mightFail(
+      db
+        .select({ id: communityUsersTable.communityUserId })
+        .from(communityUsersTable)
+        .where(
+          and(
+            eq(communityUsersTable.communityId, communityId),
+            eq(communityUsersTable.userId, user.id),
+            eq(communityUsersTable.status, "active"),
+          ),
+        )
+        .limit(1),
+    );
+    if (membershipError) {
+      throw new HTTPException(500, {
+        message: "Error occurred when fetching community",
+        cause: membershipError,
+      });
+    }
+    if (membership.length === 0) {
+      throw new HTTPException(403, { message: "This community is private" });
+    }
+  }
+  return community;
+}
+
+const visibilitySchema = z.enum(["public", "restricted", "private"]);
+const descriptionSchema = z
+  .string()
+  .max(500, "Description must be 500 characters or fewer");
+const optionalImageSchema = z
+  .string()
+  .refine(
+    (url) => url === "" || isHostedImageUrl(url),
+    "Image must be uploaded through Capyverse",
+  );
+
 const createCommunitySchema = z.object({
-  communityId: z.string(),
-  description: z.string(),
+  communityId: z
+    .string()
+    .regex(
+      /^[A-Za-z0-9_-]{3,32}$/,
+      "Community names must be 3-32 characters: letters, numbers, underscores or hyphens",
+    ),
+  description: descriptionSchema,
   category: z.string().optional(),
-  visibility: z.string().optional(),
+  visibility: visibilitySchema.optional(),
   mature: z.boolean().optional(),
-  icon: z.string().optional(),
-  banner: z.string().optional(),
+  icon: optionalImageSchema.optional(),
+  banner: optionalImageSchema.optional(),
 });
 
 const updateIconSchema = z.object({
   communityId: z.string(),
-  icon: z.string(),
+  icon: z
+    .string()
+    .refine(isHostedImageUrl, "Image must be uploaded through Capyverse"),
 });
 
 const updateDescriptionSchema = z.object({
   communityId: z.string(),
-  description: z.string(),
+  description: descriptionSchema,
 });
 
 const updateSettingsSchema = z.object({
   communityId: z.string(),
-  description: z.string(),
-  visibility: z.string(),
+  description: descriptionSchema,
+  visibility: visibilitySchema,
   mature: z.boolean(),
 });
 
@@ -51,7 +135,7 @@ const joinCommunitySchema = z.object({
 
 const updateVisibilitySchema = z.object({
   communityId: z.string(),
-  visibility: z.string(),
+  visibility: visibilitySchema,
 });
 
 const updateMatureSchema = z.object({
@@ -92,70 +176,43 @@ async function requireModerator(c: Context, communityId: string) {
 export const communitiesRouter = new Hono()
   .post("/", zValidator("json", createCommunitySchema), async (c) => {
     const decodedUser = requireUser(c);
-    const insertValues = c.req.valid("json");
-    const { result: communitiesQueryResult, error: communitiesQueryError } =
-      await mightFail(
-        db
-          .select()
-          .from(communitiesTable)
-          .where(eq(communitiesTable.communityId, insertValues.communityId)),
-      );
-    if (communitiesQueryError) {
-      throw new HTTPException(500, {
-        message: "Error occurred when fetching community",
-        cause: communitiesQueryError,
-      });
-    }
-    if (communitiesQueryResult.length > 0)
-      throw new HTTPException(409, {
-        message: "Community ID already exists",
-        cause: Error(),
-      });
-    const { error: communityInsertError, result: communityInsertResult } =
-      await mightFail(
-        db
+    const values = c.req.valid("json");
+    const { result: community, error } = await mightFail(
+      db.transaction(async (tx) => {
+        const [created] = await tx
           .insert(communitiesTable)
           .values({
-            communityId: insertValues.communityId,
-            description: insertValues.description,
-            category: insertValues.category,
-            visibility: insertValues.visibility,
-            mature: insertValues.mature,
-            icon: insertValues.icon,
-            banner: insertValues.banner,
+            communityId: values.communityId,
+            description: values.description,
+            category: values.category,
+            visibility: values.visibility,
+            mature: values.mature,
+            icon: values.icon || null,
+            banner: values.banner || null,
           })
-          .returning(),
-      );
-    if (communityInsertError) {
-      console.error("Error while creating community");
-      console.error(communityInsertError);
+          .returning();
+        await tx.insert(communityUsersTable).values({
+          userId: decodedUser.id,
+          communityId: values.communityId,
+          role: "moderator",
+        });
+        return created!;
+      }),
+    );
+    if (error) {
+      if (isUniqueViolation(error)) {
+        throw new HTTPException(409, {
+          message: "Community ID already exists",
+        });
+      }
+      console.error("Error while creating community", error);
       throw new HTTPException(500, {
         message: "Error while creating community",
-        cause: communityInsertError,
+        cause: error,
       });
     }
-    const {
-      error: communityUserInsertError,
-      result: communityUserInsertResult,
-    } = await mightFail(
-      db
-        .insert(communityUsersTable)
-        .values({
-          userId: decodedUser.id,
-          communityId: insertValues.communityId,
-          role: "moderator",
-        })
-        .returning(),
-    );
-    if (communityUserInsertError) {
-      console.error("Error while creating community user");
-      console.error(communityUserInsertError);
-      throw new HTTPException(500, {
-        message: "Error while creating community user",
-        cause: communityUserInsertError,
-      });
-    }
-    return c.json({ communityResult: communityInsertResult[0] }, 200);
+    communityCache.set(community.communityId, community);
+    return c.json({ communityResult: community }, 200);
   })
   .get("/", async (c) => {
     const PAGE_SIZE = 50;
@@ -193,6 +250,7 @@ export const communitiesRouter = new Hono()
   })
   .get("/user/:userId", async (c) => {
     const userId = c.req.param("userId");
+    const isSelf = optionalUser(c)?.id === userId;
     const { result: userCommunitiesResult, error: userCommunitiesError } =
       await mightFail(
         db
@@ -208,12 +266,19 @@ export const communitiesRouter = new Hono()
             communitiesTable,
             eq(communityUsersTable.communityId, communitiesTable.communityId),
           )
-          .where(eq(communityUsersTable.userId, userId))
+          .where(
+            isSelf
+              ? eq(communityUsersTable.userId, userId)
+              : and(
+                  eq(communityUsersTable.userId, userId),
+                  ne(communitiesTable.visibility, "private"),
+                ),
+          )
           .orderBy(desc(communityUsersTable.createdAt)),
       );
     if (userCommunitiesError) {
       throw new HTTPException(500, {
-        message: "Error occurred when fetching saved posts",
+        message: "Error occurred when fetching user communities",
         cause: userCommunitiesError,
       });
     }
@@ -223,6 +288,7 @@ export const communitiesRouter = new Hono()
   })
   .get("/moderators/:communityId", async (c) => {
     const { communityId } = c.req.param();
+    await getVisibleCommunity(c, communityId);
     const limit = Math.min(Number(c.req.query("limit") ?? 50), 100);
     const cursorCommunityUserId = c.req.query("cursorCommunityUserId");
     const { result: moderatorsQueryResult, error: moderatorsQueryError } =
@@ -277,6 +343,7 @@ export const communitiesRouter = new Hono()
   })
   .get("/members/:communityId", async (c) => {
     const { communityId } = c.req.param();
+    await getVisibleCommunity(c, communityId);
     const limit = Math.min(Number(c.req.query("limit") ?? 50), 100);
     const cursorCommunityUserId = c.req.query("cursorCommunityUserId");
     const { result: membersQueryResult, error: membersQueryError } =
@@ -330,98 +397,13 @@ export const communitiesRouter = new Hono()
     });
   })
   .get("/:communityId", async (c) => {
-    const { communityId } = c.req.param();
-    const user = optionalUser(c);
-
-    const cached = communityCache.get(communityId);
-    if (cached) {
-      if (cached.visibility === "private") {
-        if (!user) {
-          throw new HTTPException(403, {
-            message: "This community is private",
-          });
-        }
-        const { result: membershipQueryResult, error: membershipQueryError } =
-          await mightFail(
-            db
-              .select()
-              .from(communityUsersTable)
-              .where(
-                and(
-                  eq(communityUsersTable.communityId, communityId),
-                  eq(communityUsersTable.userId, user.id),
-                  eq(communityUsersTable.status, "active"),
-                ),
-              ),
-          );
-        if (membershipQueryError)
-          throw new HTTPException(500, {
-            message: "Error occurred when fetching community",
-            cause: membershipQueryError,
-          });
-        if (membershipQueryResult.length === 0)
-          throw new HTTPException(403, {
-            message: "This community is private",
-          });
-      }
-      return c.json({ community: cached });
-    }
-
-    const { result: communitiesQueryResult, error: communitiesQueryError } =
-      await mightFail(
-        db
-          .select()
-          .from(communitiesTable)
-          .where(eq(communitiesTable.communityId, communityId)),
-      );
-    if (communitiesQueryError) {
-      throw new HTTPException(500, {
-        message: "Error occurred when fetching community",
-        cause: communitiesQueryError,
-      });
-    }
-    if (communitiesQueryResult.length === 0) {
-      throw new HTTPException(404, {
-        message: "Community not found",
-      });
-    }
-    if (communitiesQueryResult[0]?.visibility === "private") {
-      if (!user) {
-        throw new HTTPException(403, {
-          message: "This community is private",
-        });
-      }
-      const { result: membershipQueryResult, error: membershipQueryError } =
-        await mightFail(
-          db
-            .select()
-            .from(communityUsersTable)
-            .where(
-              and(
-                eq(communityUsersTable.communityId, communityId),
-                eq(communityUsersTable.userId, user.id),
-                eq(communityUsersTable.status, "active"),
-              ),
-            ),
-        );
-      if (membershipQueryError)
-        throw new HTTPException(500, {
-          message: "Error occurred when fetching community",
-          cause: membershipQueryError,
-        });
-      if (membershipQueryResult.length === 0)
-        throw new HTTPException(403, {
-          message: "This community is private",
-        });
-    }
-    communityCache.set(communityId, communitiesQueryResult[0]!);
-    return c.json({
-      community: communitiesQueryResult[0],
-    });
+    const community = await getVisibleCommunity(c, c.req.param("communityId"));
+    return c.json({ community });
   })
   .post("/update/icon", zValidator("json", updateIconSchema), async (c) => {
     const updateValues = c.req.valid("json");
     await requireModerator(c, updateValues.communityId);
+    const previous = await getVisibleCommunity(c, updateValues.communityId);
     const { error: queryError, result: newCommunityResult } = await mightFail(
       db
         .update(communitiesTable)
@@ -436,6 +418,13 @@ export const communitiesRouter = new Hono()
       });
     }
     communityCache.set(updateValues.communityId, newCommunityResult[0]!);
+    if (
+      previous.icon &&
+      previous.icon !== updateValues.icon &&
+      isHostedImageUrl(previous.icon)
+    ) {
+      void deleteImageFromS3(previous.icon);
+    }
     return c.json({ newCommunity: newCommunityResult[0] }, 200);
   })
   .post(
@@ -551,30 +540,56 @@ export const communitiesRouter = new Hono()
   })
   .post("/leave", zValidator("json", joinCommunitySchema), async (c) => {
     const decodedUser = requireUser(c);
-    const insertValues = c.req.valid("json");
-    const {
-      error: communityUserDeleteError,
-      result: communityUserDeleteResult,
-    } = await mightFail(
+    const { communityId } = c.req.valid("json");
+    const { result: activeMods, error: modsError } = await mightFail(
+      db
+        .select({ userId: communityUsersTable.userId })
+        .from(communityUsersTable)
+        .where(
+          and(
+            eq(communityUsersTable.communityId, communityId),
+            eq(communityUsersTable.role, "moderator"),
+            eq(communityUsersTable.status, "active"),
+          ),
+        )
+        .limit(2),
+    );
+    if (modsError) {
+      throw new HTTPException(500, {
+        message: "Error checking moderators",
+        cause: modsError,
+      });
+    }
+    if (activeMods.length === 1 && activeMods[0]!.userId === decodedUser.id) {
+      throw new HTTPException(409, {
+        message:
+          "You're the only moderator. Invite another moderator before leaving.",
+      });
+    }
+    const { error: deleteError, result: deleteResult } = await mightFail(
       db
         .delete(communityUsersTable)
         .where(
           and(
-            eq(communityUsersTable.communityId, insertValues.communityId),
+            eq(communityUsersTable.communityId, communityId),
             eq(communityUsersTable.userId, decodedUser.id),
           ),
         )
         .returning(),
     );
-    if (communityUserDeleteError) {
-      console.log("Error while creating community user");
-      console.log(communityUserDeleteError);
+    if (deleteError) {
+      console.error("Error while leaving community", deleteError);
       throw new HTTPException(500, {
-        message: "Error while creating community user",
-        cause: communityUserDeleteError,
+        message: "Error while leaving community",
+        cause: deleteError,
       });
     }
-    return c.json({ communityResult: communityUserDeleteResult[0] }, 200);
+    if (deleteResult.length === 0) {
+      throw new HTTPException(404, {
+        message: "You are not a member of this community",
+      });
+    }
+    return c.json({ communityResult: deleteResult[0] }, 200);
   })
   .post(
     "/update/visibility",

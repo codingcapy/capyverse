@@ -8,6 +8,7 @@ import {
   getCommunitiesByUserIdQueryOptions,
   getCommunityByIdQueryOptions,
   getModeratorsQueryOptions,
+  uploadCommunityImage,
   useJoinCommunityMutation,
   useLeaveCommunityMutation,
   useUpdateIconMutation,
@@ -43,10 +44,12 @@ function CommunityPage() {
     isLoading: communitiesLoading,
     error: communitiesError,
   } = useQuery(getCommunitiesByUserIdQueryOptions((user && user.userId) || ""));
+  const [actionError, setActionError] = useState("");
+  const [iconUploading, setIconUploading] = useState(false);
   const { mutate: joinCommunity, isPending: joinCommunityPending } =
-    useJoinCommunityMutation();
+    useJoinCommunityMutation(setActionError);
   const { mutate: leaveCommunity, isPending: leaveCommunityPending } =
-    useLeaveCommunityMutation();
+    useLeaveCommunityMutation(setActionError);
   const navigate = useNavigate();
   const [iconHovered, setIconHovered] = useState(false);
   const {
@@ -55,7 +58,9 @@ function CommunityPage() {
     error: moderatorsError,
   } = useQuery(getModeratorsQueryOptions(communityId));
   const { mutate: updateIcon, isPending: updateIconPending } =
-    useUpdateIconMutation();
+    useUpdateIconMutation(setActionError);
+  const isModerator =
+    !!user && !!moderators?.some((m) => m.username === user.username);
 
   function handleClickOutside(event: MouseEvent) {
     if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -63,22 +68,23 @@ function CommunityPage() {
     }
   }
 
-  function handleImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
-    if (updateIconPending || !community) return;
+  async function handleImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (file) {
-      if (file.size > 1024 * 1024) {
-        alert("File size exceeds 1MB. Please upload a smaller file.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        updateIcon({
-          communityId: community.communityId,
-          icon: reader.result as string,
-        });
-      };
-      reader.readAsDataURL(file);
+    event.target.value = "";
+    if (!file || updateIconPending || iconUploading || !community) return;
+    if (file.size > 1024 * 1024) {
+      setActionError("File size exceeds 1MB. Please upload a smaller file.");
+      return;
+    }
+    setActionError("");
+    setIconUploading(true);
+    try {
+      const icon = await uploadCommunityImage(file);
+      updateIcon({ communityId: community.communityId, icon });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Image upload failed");
+    } finally {
+      setIconUploading(false);
     }
   }
 
@@ -86,11 +92,6 @@ function CommunityPage() {
     document.addEventListener("click", handleClickOutside);
     return () => document.removeEventListener("click", handleClickOutside);
   }, []);
-
-  useEffect(() => {
-    console.log(moderators);
-    console.log((user && user.userId) || "no user");
-  }, [moderators]);
 
   return (
     <div className="flex-1">
@@ -123,6 +124,7 @@ function CommunityPage() {
               {community.banner ? (
                 <img
                   src={community.banner}
+                  data-testid="community-banner"
                   alt=""
                   className="absolute top-0 left-0 h-[100px] w-full object-cover object-center rounded"
                 />
@@ -130,72 +132,59 @@ function CommunityPage() {
                 ""
               )}
               <div className="pt-5">
-                {user ? (
-                  moderatorsLoading ? (
-                    <div>Loading...</div>
-                  ) : moderatorsError ? (
-                    <div>Error loading moderators</div>
-                  ) : moderators ? (
-                    moderators.some((m) => m.username === user.username) ? (
-                      <div
-                        className="relative cursor-pointer"
-                        onMouseEnter={() => setIconHovered(true)}
-                        onMouseLeave={() => setIconHovered(false)}
-                      >
-                        <img
-                          src={community.icon ? community.icon : defaultProfile}
-                          alt=""
-                          className="rounded-full w-[100px] h-[100px]"
-                        />
-                        {iconHovered && (
-                          <svg
-                            width="30"
-                            height="30"
-                            viewBox="0 0 30 30"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                            className="absolute top-[35px] left-9 z-1 cursor-pointer"
-                          >
-                            <path
-                              d="M15.1113 9.89062C16.3766 11.9078 18.0945 13.614 20.1357 14.8662L10.5352 24.4688C10.2695 24.7344 10.1358 24.8668 9.97266 24.9541C9.8095 25.0414 9.62514 25.0787 9.25684 25.1523L4.20898 26.1621C4.00121 26.2037 3.89701 26.2242 3.83789 26.165C3.77902 26.1059 3.80027 26.0016 3.8418 25.7939L4.85059 20.7461C4.92427 20.3777 4.96149 20.1935 5.04883 20.0303C5.13616 19.8671 5.26951 19.7344 5.53516 19.4688L15.1113 9.89062ZM21.249 4.27148C21.7668 4.27148 22.1842 4.68815 23.0176 5.52148L24.4814 6.98633C25.3148 7.81966 25.7314 8.23614 25.7314 8.75391C25.7314 9.27166 25.3148 9.68816 24.4814 10.5215L21.0479 13.9541C18.9748 12.7418 17.2473 11.0284 16.0205 8.98145L19.4814 5.52148C20.3145 4.68839 20.7315 4.27172 21.249 4.27148Z"
-                              fill="white"
-                            />
-                          </svg>
-                        )}
-                        <input
-                          id="imageUpload"
-                          type="file"
-                          accept="image/*"
-                          className="absolute top-0 left-0 z-10 h-[100px] w-[100px] opacity-0 cursor-pointer"
-                          onChange={handleImageUpload}
-                        />
-                        {iconHovered && (
-                          <div className="absolute rounded-full inset-0 bg-black opacity-50 z-0 cursor-pointer"></div>
-                        )}
-                      </div>
-                    ) : (
-                      <img
-                        src={community.icon ? community.icon : defaultProfile}
-                        alt=""
-                        className="relative rounded-full w-[100px] h-[100px] object-cover object-center"
-                      />
-                    )
-                  ) : (
+                {isModerator ? (
+                  <div
+                    className="relative cursor-pointer"
+                    onMouseEnter={() => setIconHovered(true)}
+                    onMouseLeave={() => setIconHovered(false)}
+                  >
                     <img
                       src={community.icon ? community.icon : defaultProfile}
+                      data-testid="community-icon"
                       alt=""
-                      className="relative rounded-full w-[100px] h-[100px] object-cover object-center"
+                      className="rounded-full w-[100px] h-[100px] object-cover object-center"
                     />
-                  )
+                    {iconHovered && (
+                      <svg
+                        width="30"
+                        height="30"
+                        viewBox="0 0 30 30"
+                        fill="none"
+                        xmlns="http://www.w3.org/2000/svg"
+                        className="absolute top-[35px] left-9 z-1 cursor-pointer"
+                      >
+                        <path
+                          d="M15.1113 9.89062C16.3766 11.9078 18.0945 13.614 20.1357 14.8662L10.5352 24.4688C10.2695 24.7344 10.1358 24.8668 9.97266 24.9541C9.8095 25.0414 9.62514 25.0787 9.25684 25.1523L4.20898 26.1621C4.00121 26.2037 3.89701 26.2242 3.83789 26.165C3.77902 26.1059 3.80027 26.0016 3.8418 25.7939L4.85059 20.7461C4.92427 20.3777 4.96149 20.1935 5.04883 20.0303C5.13616 19.8671 5.26951 19.7344 5.53516 19.4688L15.1113 9.89062ZM21.249 4.27148C21.7668 4.27148 22.1842 4.68815 23.0176 5.52148L24.4814 6.98633C25.3148 7.81966 25.7314 8.23614 25.7314 8.75391C25.7314 9.27166 25.3148 9.68816 24.4814 10.5215L21.0479 13.9541C18.9748 12.7418 17.2473 11.0284 16.0205 8.98145L19.4814 5.52148C20.3145 4.68839 20.7315 4.27172 21.249 4.27148Z"
+                          fill="white"
+                        />
+                      </svg>
+                    )}
+                    <input
+                      id="imageUpload"
+                      data-testid="community-icon-input"
+                      type="file"
+                      accept="image/png, image/jpeg, image/gif, image/webp"
+                      disabled={iconUploading || updateIconPending}
+                      className="absolute top-0 left-0 z-10 h-[100px] w-[100px] opacity-0 cursor-pointer"
+                      onChange={handleImageUpload}
+                    />
+                    {iconHovered && (
+                      <div className="absolute rounded-full inset-0 bg-black opacity-50 z-0 cursor-pointer"></div>
+                    )}
+                  </div>
                 ) : (
                   <img
                     src={community.icon ? community.icon : defaultProfile}
+                    data-testid="community-icon"
                     alt=""
                     className="relative rounded-full w-[100px] h-[100px] object-cover object-center"
                   />
                 )}
               </div>
-              <div className="text-4xl font-bold pt-20 ml-2">
+              <div
+                data-testid="community-title"
+                className="text-4xl font-bold pt-20 ml-2"
+              >
                 c/{community.communityId}
               </div>
             </div>
@@ -270,6 +259,7 @@ function CommunityPage() {
                         ) && (
                           <Link
                             to="/mod/$communityId"
+                            data-testid="mod-tools-link"
                             params={{
                               communityId: community.communityId,
                             }}
@@ -311,10 +301,18 @@ function CommunityPage() {
               )}
             </div>
           </div>
+          {actionError && (
+            <div
+              data-testid="community-action-error"
+              className="mx-auto w-full md:w-[50%] pb-2 text-red-400"
+            >
+              {actionError}
+            </div>
+          )}
           {sortMode === "Popular" ? (
-            <CommunityPostsByNew community={community} />
-          ) : (
             <CommunityPostsByPopular community={community} />
+          ) : (
+            <CommunityPostsByNew community={community} />
           )}
         </div>
       ) : (

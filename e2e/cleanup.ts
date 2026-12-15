@@ -5,6 +5,7 @@ import { like, or } from "drizzle-orm";
 import { users } from "../schemas/users";
 import { posts } from "../schemas/posts";
 import { communities } from "../schemas/communities";
+import { communityUsers } from "../schemas/communityusers";
 
 // "_" is a LIKE wildcard, so it is escaped
 const E2E_USERNAME = "e2e\\_%";
@@ -25,6 +26,9 @@ export async function cleanupE2eData() {
       // Delete posts first, otherwise deleting the community would
       // set their community_id to null and leak them into the public feed
       await tx.delete(posts).where(like(posts.communityId, E2E_COMMUNITY));
+      await tx
+        .delete(communityUsers)
+        .where(like(communityUsers.communityId, E2E_COMMUNITY));
       await tx
         .delete(communities)
         .where(like(communities.communityId, E2E_COMMUNITY));

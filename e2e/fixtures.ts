@@ -148,7 +148,7 @@ export const test = base.extend<{
       page.on("response", (res) => {
         if (
           res.request().method() !== "POST" ||
-          !res.url().endsWith("/api/v0/images/upload")
+          !/\/api\/v0\/images\/(community-)?upload$/.test(res.url())
         )
           return;
         pending.push(
