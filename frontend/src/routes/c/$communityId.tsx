@@ -22,6 +22,7 @@ import usePostStore from "../../store/PostStore";
 import useAuthStore from "../../store/AuthStore";
 import { CommunityPostsByNew } from "../../components/CommunityPostsByNew";
 import { CommunityPostsByPopular } from "../../components/CommunityPostsByPopular";
+import { imageSrc } from "../../lib/imageSrc";
 
 export const Route = createFileRoute("/c/$communityId")({
   component: CommunityPage,
@@ -52,15 +53,14 @@ function CommunityPage() {
     useLeaveCommunityMutation(setActionError);
   const navigate = useNavigate();
   const [iconHovered, setIconHovered] = useState(false);
-  const {
-    data: moderators,
-    isLoading: moderatorsLoading,
-    error: moderatorsError,
-  } = useQuery(getModeratorsQueryOptions(communityId));
+
   const { mutate: updateIcon, isPending: updateIconPending } =
     useUpdateIconMutation(setActionError);
   const isModerator =
-    !!user && !!moderators?.some((m) => m.username === user.username);
+    !!user &&
+    !!communities?.some(
+      (c) => c.communityId === communityId && c.role === "moderator",
+    );
 
   function handleClickOutside(event: MouseEvent) {
     if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -123,7 +123,7 @@ function CommunityPage() {
             <div className="flex pt-10 relative">
               {community.banner ? (
                 <img
-                  src={"https://" + community.banner}
+                  src={imageSrc(community.banner, "")}
                   data-testid="community-banner"
                   alt=""
                   className="absolute top-0 left-0 h-[100px] w-full object-cover object-center rounded"
@@ -139,11 +139,7 @@ function CommunityPage() {
                     onMouseLeave={() => setIconHovered(false)}
                   >
                     <img
-                      src={
-                        community.icon
-                          ? "https://" + community.icon
-                          : defaultProfile
-                      }
+                      src={imageSrc(community.icon, defaultProfile)}
                       data-testid="community-icon"
                       alt=""
                       className="rounded-full w-[100px] h-[100px] object-cover object-center"
@@ -178,7 +174,7 @@ function CommunityPage() {
                   </div>
                 ) : (
                   <img
-                    src={community.icon ? community.icon : defaultProfile}
+                    src={imageSrc(community.icon, defaultProfile)}
                     data-testid="community-icon"
                     alt=""
                     className="relative rounded-full w-[100px] h-[100px] object-cover object-center"
@@ -253,28 +249,16 @@ function CommunityPage() {
                       >
                         {leaveCommunityPending ? "Leaving..." : "Joined"}
                       </div>
-                      {moderatorsLoading ? (
-                        <div>Loading...</div>
-                      ) : moderatorsError ? (
-                        <div>Error loading moderators</div>
-                      ) : moderators ? (
-                        moderators.some(
-                          (m) => m.username === user.username,
-                        ) && (
-                          <Link
-                            to="/mod/$communityId"
-                            data-testid="mod-tools-link"
-                            params={{
-                              communityId: community.communityId,
-                            }}
-                          >
-                            <div className="px-5 py-3 bg-cyan-700 rounded-full ml-1 w-[115px] text-center cursor-pointer hover:bg-cyan-500 transition-all ease-in-out duration-300">
-                              Mod Tools
-                            </div>
-                          </Link>
-                        )
-                      ) : (
-                        <div></div>
+                      {isModerator && (
+                        <Link
+                          to="/mod/$communityId"
+                          data-testid="mod-tools-link"
+                          params={{ communityId: community.communityId }}
+                        >
+                          <div className="px-5 py-3 bg-cyan-700 rounded-full ml-1 w-[115px] text-center cursor-pointer hover:bg-cyan-500 transition-all ease-in-out duration-300">
+                            Mod Tools
+                          </div>
+                        </Link>
                       )}
                     </div>
                   ) : (

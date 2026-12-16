@@ -9,6 +9,7 @@ import { Menu } from "./Menu";
 import defaultProfile from "/capypaul01.jpg";
 import { IoChatbubbleOutline } from "react-icons/io5";
 import DOMPurify from "dompurify";
+import { imageSrc } from "../lib/imageSrc";
 
 export function PostThumbnail(props: { post: EnrichedPost }) {
   const [showMenu, setShowMenu] = useState(false);
@@ -35,7 +36,7 @@ export function PostThumbnail(props: { post: EnrichedPost }) {
             {isCommunityPost ? (
               <div className="flex text-[#bdbdbd] text-sm">
                 <img
-                  src={props.post.communityIcon ?? defaultProfile}
+                  src={imageSrc(props.post.communityIcon, defaultProfile)}
                   alt=""
                   className="w-6 h-6 rounded-full object-cover object-center"
                 />

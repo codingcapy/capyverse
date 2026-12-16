@@ -3,6 +3,7 @@ import useAuthStore from "../../store/AuthStore";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
+  getCommunitiesByUserIdQueryOptions,
   getCommunityByIdQueryOptions,
   getMembersInfiniteQueryOptions,
   getModeratorsInfiniteQueryOptions,
@@ -53,6 +54,11 @@ function CommunityModTools() {
     isLoading: communityLoading,
     error: communityError,
   } = useQuery(getCommunityByIdQueryOptions(communityId));
+  const {
+    data: userCommunities,
+    isFetching: userCommunitiesFetching,
+    error: userCommunitiesError,
+  } = useQuery(getCommunitiesByUserIdQueryOptions(user?.userId ?? ""));
   const [membersMode, setMembersMode] = useState<MembersMode>("mods");
   const [editMode, setEditMode] = useState<EditMode>("none");
   const [descriptionContent, setDescriptionContent] = useState(
@@ -80,16 +86,37 @@ function CommunityModTools() {
   const members = membersData?.pages.flatMap((page) => page.members) ?? [];
 
   useEffect(() => {
-    if (moderatorsLoading) return;
-    if (moderatorsError) navigate({ to: "/" });
-    if (!user) navigate({ to: "/" });
-    if (
-      moderators &&
-      user &&
-      !moderators.some((m) => m.username === user.username)
-    )
+    if (!user || userCommunitiesError) {
       navigate({ to: "/" });
-  }, [user, moderators]);
+      return;
+    }
+    if (!userCommunities || userCommunitiesFetching) return;
+    const isModerator = userCommunities.some(
+      (c) => c.communityId === communityId && c.role === "moderator",
+    );
+    if (!isModerator) navigate({ to: "/" });
+  }, [
+    user,
+    userCommunities,
+    userCommunitiesFetching,
+    userCommunitiesError,
+    communityId,
+  ]);
+
+  function submitInvite(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const username = inviteModContent.trim();
+    if (inviteModPending || !username) return;
+    inviteMod(
+      { communityId, username },
+      {
+        onSuccess: () => {
+          setEditMode("none");
+          setInviteModContent("");
+        },
+      },
+    );
+  }
 
   useEffect(() => {
     if (community) {
@@ -294,7 +321,7 @@ function CommunityModTools() {
           {editMode === "description" ? (
             <div>
               <div className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-[#222222] p-6 rounded shadow-lg w-[90%] max-w-md  z-100">
-                <form action="" className="flex flex-col">
+                <form className="flex flex-col">
                   <div className="text-2xl mb-5">Description</div>
                   <textarea
                     className="bg-[#444444] p-3 mx-auto mb-5 w-full rounded-xl"
@@ -401,7 +428,7 @@ function CommunityModTools() {
           ) : editMode === "visibility" ? (
             <div className="">
               <div className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-[#222222] p-6 rounded shadow-lg w-[90%] max-w-md  z-100">
-                <form action="" className="flex flex-col">
+                <form className="flex flex-col">
                   <div className="text-2xl mb-5">Visibility</div>
                   <div
                     data-testid="visibility-option-public"
@@ -470,7 +497,7 @@ function CommunityModTools() {
           ) : editMode === "inviteMod" ? (
             <div className="">
               <div className="fixed top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-[#222222] p-6 rounded shadow-lg w-[90%] max-w-md  z-100">
-                <form action="" className="flex flex-col">
+                <form onSubmit={submitInvite} className="flex flex-col">
                   {inviteError && (
                     <div
                       data-testid="invite-mod-error"
@@ -496,26 +523,12 @@ function CommunityModTools() {
                     >
                       Cancel
                     </div>
-                    <div
-                      onClick={() => {
-                        if (inviteModPending) return;
-                        inviteMod(
-                          {
-                            communityId: community.communityId,
-                            username: inviteModContent,
-                          },
-                          {
-                            onSuccess: () => {
-                              setEditMode("none");
-                              setInviteModContent("");
-                            },
-                          },
-                        );
-                      }}
+                    <button
+                      type="submit"
                       className="mx-1 bg-cyan-600 hover:bg-cyan-500 px-2 py-1 rounded-full cursor-pointer transition-all ease-in-out duration-300"
                     >
                       {inviteModPending ? "Inviting..." : "Invite"}
-                    </div>
+                    </button>
                   </div>
                 </form>
               </div>

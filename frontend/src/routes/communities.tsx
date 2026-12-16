@@ -3,6 +3,7 @@ import { getCommunitiesInfiniteQueryOptions } from "../lib/api/communities";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import defaultProfile from "/capypaul01.jpg";
 import DOMPurify from "dompurify";
+import { imageSrc } from "../lib/imageSrc";
 
 export const Route = createFileRoute("/communities")({
   component: CommunitiesPage,
@@ -42,11 +43,7 @@ function CommunitiesPage() {
               >
                 <div className="flex hover:text-cyan-500 transition-all ease-in-out duration-300">
                   <img
-                    src={
-                      community.icon
-                        ? "https://" + community.icon
-                        : defaultProfile
-                    }
+                    src={imageSrc(community.icon, defaultProfile)}
                     alt=""
                     className="rounded-full w-[30px] h-[30px]"
                   />

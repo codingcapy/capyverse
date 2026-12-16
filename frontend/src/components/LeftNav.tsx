@@ -11,6 +11,7 @@ import { getCommunitiesByUserIdQueryOptions } from "../lib/api/communities";
 import defaultProfile from "/capypaul01.jpg";
 import { GiCapybara } from "react-icons/gi";
 import { IoPeopleCircleOutline } from "react-icons/io5";
+import { imageSrc } from "../lib/imageSrc";
 
 export function LeftNav() {
   const { showLeftNav, setShowLeftNav } = useNavStore();
@@ -74,11 +75,7 @@ export function LeftNav() {
                   >
                     <div className="flex hover:text-cyan-500 transition-all ease-in-out duration-300 my-3">
                       <img
-                        src={
-                          community.icon
-                            ? "https://" + community.icon
-                            : defaultProfile
-                        }
+                        src={imageSrc(community.icon, defaultProfile)}
                         alt=""
                         className="rounded-full w-[30px] h-[30px]"
                       />

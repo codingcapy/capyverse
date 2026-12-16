@@ -37,6 +37,7 @@ import { Comment } from "@server/schemas/comments";
 import DOMPurify from "dompurify";
 import { PostContentInput } from "../../components/PostContentInput";
 import { getCommunityByIdQueryOptions } from "../../lib/api/communities";
+import { imageSrc } from "../../lib/imageSrc";
 
 export type CommentNode = Comment & {
   children: CommentNode[];
@@ -196,7 +197,7 @@ function PostComponent() {
                 }}
               >
                 <img
-                  src={community.icon ? community.icon : defaultProfile}
+                  src={imageSrc(community.icon, defaultProfile)}
                   alt=""
                   className="w-8 h-8 rounded-full object-cover object-center"
                 />

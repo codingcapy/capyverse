@@ -104,7 +104,7 @@ const createCommunitySchema = z.object({
     ),
   description: descriptionSchema,
   category: z.string().optional(),
-  visibility: visibilitySchema.optional(),
+  visibility: visibilitySchema.default("public"),
   mature: z.boolean().optional(),
   icon: optionalImageSchema.optional(),
   banner: optionalImageSchema.optional(),
@@ -260,6 +260,7 @@ export const communitiesRouter = new Hono()
             description: communitiesTable.description,
             status: communitiesTable.status,
             createdAt: communitiesTable.createdAt,
+            role: communityUsersTable.role,
           })
           .from(communityUsersTable)
           .innerJoin(

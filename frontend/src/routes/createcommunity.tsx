@@ -6,6 +6,7 @@ import {
   useCreateCommunityMutation,
 } from "../lib/api/communities";
 import { FaTrashCan } from "react-icons/fa6";
+import { imageSrc } from "../lib/imageSrc";
 
 export const Route = createFileRoute("/createcommunity")({
   component: CreateCommunityPage,
@@ -196,7 +197,7 @@ function CreateCommunityPage() {
               onClick={() => setIconUrl("")}
             />
             <img
-              src={iconUrl}
+              src={imageSrc(iconUrl, "")}
               data-testid="community-icon-preview"
               className="rounded-full w-[100px] h-[100px] object-cover object-center"
             />
@@ -219,7 +220,7 @@ function CreateCommunityPage() {
               onClick={() => setBannerUrl("")}
             />
             <img
-              src={bannerUrl}
+              src={imageSrc(bannerUrl, "")}
               data-testid="community-banner-preview"
               className="object-cover object-center"
             />

@@ -7,6 +7,7 @@ import { Link } from "@tanstack/react-router";
 import { getCommentsLengthByPostIdQueryOptions } from "../lib/api/comments";
 import { getVotesSummaryByPostIdQueryOptions } from "../lib/api/votes";
 import { getCommunityByIdQueryOptions } from "../lib/api/communities";
+import { imageSrc } from "../lib/imageSrc";
 
 export function PostThumbnailSimple(props: { post: Post }) {
   const {
@@ -50,7 +51,7 @@ export function PostThumbnailSimple(props: { post: Post }) {
               }}
             >
               <img
-                src={community.icon ? community.icon : defaultProfile}
+                src={imageSrc(community.icon, defaultProfile)}
                 alt=""
                 className="w-6 h-6 rounded-full object-cover object-center"
               />
