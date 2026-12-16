@@ -136,9 +136,9 @@ test.describe("edit community", () => {
       "community-icon-input",
       pngFile("first.png"),
     );
-    await expect(icon).toHaveAttribute("src", first);
+    await expect(icon).toHaveAttribute("src", "https://" + first);
     await page.reload();
-    await expect(icon).toHaveAttribute("src", first);
+    await expect(icon).toHaveAttribute("src", "https://" + first);
 
     const second = await uploadCommunityImage(
       page,
@@ -146,7 +146,7 @@ test.describe("edit community", () => {
       pngFile("second.png"),
     );
     expect(second).not.toBe(first);
-    await expect(icon).toHaveAttribute("src", second);
+    await expect(icon).toHaveAttribute("src", "https://" + second);
   });
 
   test("invites a moderator", async ({

@@ -123,7 +123,7 @@ function CommunityPage() {
             <div className="flex pt-10 relative">
               {community.banner ? (
                 <img
-                  src={community.banner}
+                  src={"https://" + community.banner}
                   data-testid="community-banner"
                   alt=""
                   className="absolute top-0 left-0 h-[100px] w-full object-cover object-center rounded"
@@ -139,7 +139,11 @@ function CommunityPage() {
                     onMouseLeave={() => setIconHovered(false)}
                   >
                     <img
-                      src={community.icon ? community.icon : defaultProfile}
+                      src={
+                        community.icon
+                          ? "https://" + community.icon
+                          : defaultProfile
+                      }
                       data-testid="community-icon"
                       alt=""
                       className="rounded-full w-[100px] h-[100px] object-cover object-center"

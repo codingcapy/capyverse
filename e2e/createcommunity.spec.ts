@@ -175,11 +175,11 @@ test.describe("create community", () => {
       await expect(page).toHaveURL(`/c/${communityId}`);
       await expect(page.getByTestId("community-icon")).toHaveAttribute(
         "src",
-        iconUrl,
+        "https://" + iconUrl,
       );
       await expect(page.getByTestId("community-banner")).toHaveAttribute(
         "src",
-        bannerUrl,
+        "https://" + bannerUrl,
       );
 
       await page.getByTestId("mod-tools-link").click();
