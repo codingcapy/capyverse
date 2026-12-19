@@ -6,6 +6,7 @@ import { mightFail } from "might-fail";
 import { db } from "../db";
 import { HTTPException } from "hono/http-exception";
 import {
+  assertCanViewPost,
   assertIsParsableInt,
   membershipOn,
   optionalUser,
@@ -54,30 +55,6 @@ const updateCommentSchema = z.object({
 const saveCommentSchema = z.object({
   commentId: z.number(),
 });
-
-async function assertCanViewPost(postId: number, userId?: string) {
-  const { result, error } = await mightFail(
-    db
-      .select({ postId: postsTable.postId })
-      .from(postsTable)
-      .leftJoin(
-        communitiesTable,
-        eq(postsTable.communityId, communitiesTable.communityId),
-      )
-      .leftJoin(communityUsersTable, membershipOn(userId))
-      .where(and(eq(postsTable.postId, postId), visiblePost()))
-      .limit(1),
-  );
-  if (error) {
-    throw new HTTPException(500, {
-      message: "Error checking post access",
-      cause: error,
-    });
-  }
-  if (result.length === 0) {
-    throw new HTTPException(404, { message: "Post not found" });
-  }
-}
 
 export const commentsRouter = new Hono()
   .post("/", zValidator("json", createCommentSchema), async (c) => {
@@ -407,42 +384,39 @@ export const commentsRouter = new Hono()
   })
   .post("/save", zValidator("json", saveCommentSchema), async (c) => {
     const decodedUser = requireUser(c);
-    const saveValues = c.req.valid("json");
-    const { result: savedCommentQueryResult, error: savedCommentsQueryError } =
-      await mightFail(
-        db
-          .select()
-          .from(savedCommentsTable)
-          .where(
-            and(
-              eq(savedCommentsTable.userId, decodedUser.id),
-              eq(savedCommentsTable.commentId, saveValues.commentId),
-            ),
-          ),
-      );
-    if (savedCommentsQueryError) {
+    const { commentId } = c.req.valid("json");
+    const { result: found, error: lookupError } = await mightFail(
+      db
+        .select({ postId: commentsTable.postId })
+        .from(commentsTable)
+        .where(eq(commentsTable.commentId, commentId))
+        .limit(1),
+    );
+    if (lookupError) {
       throw new HTTPException(500, {
-        message: "Error occurred when fetching saved comment",
-        cause: savedCommentsQueryError,
+        message: "Error occurred when fetching comment",
+        cause: lookupError,
       });
     }
-    if (savedCommentQueryResult.length > 0) {
-      throw new HTTPException(409, { message: "Saved comment already exists" });
+    if (!found[0]) {
+      throw new HTTPException(404, { message: "Comment not found" });
     }
-    const { error: commentSaveError, result: commentSaveResult } =
-      await mightFail(
-        db
-          .insert(savedCommentsTable)
-          .values({ ...saveValues, userId: decodedUser.id })
-          .returning(),
-      );
-    if (commentSaveError) {
-      console.log("Error while creating saved comment");
-      console.log(commentSaveError);
+    await assertCanViewPost(found[0].postId, decodedUser.id);
+    const { result: saved, error: saveError } = await mightFail(
+      db
+        .insert(savedCommentsTable)
+        .values({ commentId, userId: decodedUser.id })
+        .onConflictDoNothing()
+        .returning(),
+    );
+    if (saveError) {
       throw new HTTPException(500, {
         message: "Error while creating saved comment",
-        cause: commentSaveError,
+        cause: saveError,
       });
     }
-    return c.json({ commentResult: commentSaveResult[0] }, 200);
+    if (!saved[0]) {
+      throw new HTTPException(409, { message: "Saved comment already exists" });
+    }
+    return c.json({ commentResult: saved[0] }, 200);
   });

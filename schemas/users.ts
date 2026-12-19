@@ -1,4 +1,4 @@
-import { index, pgTable, varchar, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, varchar, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import type { InferSelectModel } from "drizzle-orm";
 
 export const users = pgTable(
@@ -14,7 +14,7 @@ export const users = pgTable(
     preference: varchar("preference").default("light").notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
-  (table) => [index("users_username_idx").on(table.username)],
+  (table) => [uniqueIndex("users_username_unique").on(table.username)],
 );
 
 export type User = InferSelectModel<typeof users>;

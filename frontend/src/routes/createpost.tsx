@@ -50,6 +50,7 @@ function CreatePostPage() {
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (createPostPending) return;
     if (!user) return "Error: no logged in user";
     if (content.length > 10000)
       return setNotification(
@@ -69,7 +70,6 @@ function CreatePostPage() {
         onError: (e) => setNotification(e.toString()),
       },
     );
-    if (createPostError) setNotification(createPostError.toString());
   }
 
   function handleImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
@@ -93,8 +93,6 @@ function CreatePostPage() {
       if (imagePreview) URL.revokeObjectURL(imagePreview);
     };
   }, [imagePreview]);
-
-  useEffect(() => console.log(communities), [communities]);
 
   // Keep the carousel index in range after an image is deleted
   useEffect(() => {
@@ -287,7 +285,10 @@ function CreatePostPage() {
           onChange={(e) => setContent(e)}
           contentPlaceholder="Content (optional)"
         />
-        <button className="bg-cyan-600 px-5 py-2 rounded-full font-bold my-5 cursor-pointer hover:bg-cyan-500 transition-all ease-in-out duration-300">
+        <button
+          disabled={createPostPending}
+          className="bg-cyan-600 px-5 py-2 rounded-full font-bold my-5 cursor-pointer hover:bg-cyan-500 transition-all ease-in-out duration-300"
+        >
           {createPostPending ? "Posting..." : "POST"}
         </button>
       </form>

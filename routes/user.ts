@@ -101,17 +101,22 @@ export const userRouter = new Hono()
           .from(usersTable)
           .where(eq(usersTable.email, loginInfo.email));
         const user = queryResult[0];
-        if (!user) return c.json({ result: { user: null, token: null } });
+        if (!user) return c.json({ result: { user: null, token: null } }, 401);
         const isPasswordValid = await verifyPassword(
           user.password,
           loginInfo.password,
         );
         if (!isPasswordValid) {
-          return c.json({ result: { user: null, token: null } });
+          return c.json({ result: { user: null, token: null } }, 401);
         }
         await db
           .delete(refreshTokensTable)
-          .where(lt(refreshTokensTable.expiresAt, new Date()));
+          .where(
+            and(
+              eq(refreshTokensTable.userId, user.userId),
+              lt(refreshTokensTable.expiresAt, new Date()),
+            ),
+          );
         const token = signAccessToken(user.userId);
         const refreshToken = await issueRefreshToken(user.userId);
         setRefreshCookie(c, refreshToken);

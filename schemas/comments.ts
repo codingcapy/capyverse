@@ -32,8 +32,8 @@ export const comments = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    index("comments_post_id_idx").on(table.postId),
-    index("comments_user_id_idx").on(table.userId),
+    index("comments_post_comment_idx").on(table.postId, table.commentId),
+    index("comments_user_comment_idx").on(table.userId, table.commentId),
     index("comments_parent_comment_id_idx").on(table.parentCommentId),
     index("comments_score_idx").on(table.score),
   ],

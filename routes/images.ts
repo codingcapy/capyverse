@@ -14,7 +14,8 @@ import { mightFail } from "might-fail";
 import { and, eq } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { createInsertSchema } from "drizzle-zod";
-import { requireUser } from "./posts";
+import { assertCanViewPost, optionalUser, requireUser } from "./posts";
+import { posts as postsTable } from "../schemas/posts";
 
 const s3Client = new S3Client({
   region: process.env.AWS_IMAGE_BUCKET_REGION!,
@@ -55,15 +56,8 @@ export const imagesRouter = new Hono()
     async (c) => {
       const decodedUser = requireUser(c);
       const userId = decodedUser.id;
-      const { file, postId } = c.req.valid("form");
-      // Images are uploaded before the post exists, so an empty postId means "no post yet"
-      const parsedPostId = postId ? Number(postId) : null;
-      if (parsedPostId !== null && Number.isNaN(parsedPostId)) {
-        return c.json<UploadResponse>(
-          { success: false, error: "Invalid postId" },
-          400,
-        );
-      }
+      const { file } = c.req.valid("form");
+
       const { result: imagesQueryResult, error: imagesQueryError } =
         await mightFail(
           db
@@ -128,7 +122,7 @@ export const imagesRouter = new Hono()
         await db.insert(imagesTable).values({
           imageUrl: cloudFrontUrl,
           userId: userId,
-          postId: parsedPostId,
+          postId: null,
         });
         return c.json<UploadResponse>({
           success: true,
@@ -197,31 +191,14 @@ export const imagesRouter = new Hono()
     if (!Number.isInteger(postId)) {
       return c.json({ error: "postId must be a number." }, 400);
     }
-    const { result: imagesQueryResult, error: imagesQueryError } =
-      await mightFail(
-        db.select().from(imagesTable).where(eq(imagesTable.postId, postId)),
-      );
-    if (imagesQueryError) {
-      throw new HTTPException(500, {
-        message: "Error occurred when fetching images",
-        cause: imagesQueryError,
-      });
-    }
-    return c.json({ images: imagesQueryResult });
-  })
-  .get("/user/:userId", async (c) => {
-    console.log("get images by user id");
-    const userId = c.req.param("userId");
-    if (!userId) {
-      return c.json({ error: "userId parameter is required." }, 400);
-    }
+    await assertCanViewPost(postId, optionalUser(c)?.id);
     const { result: imagesQueryResult, error: imagesQueryError } =
       await mightFail(
         db
           .select()
           .from(imagesTable)
           .where(
-            and(eq(imagesTable.userId, userId), eq(imagesTable.posted, false)),
+            and(eq(imagesTable.postId, postId), eq(imagesTable.posted, true)),
           ),
       );
     if (imagesQueryError) {
@@ -232,9 +209,21 @@ export const imagesRouter = new Hono()
     }
     return c.json({ images: imagesQueryResult });
   })
-  .get("/", async (c) => {
+  .get("/user/:userId", async (c) => {
+    const decodedUser = requireUser(c);
+    const userId = c.req.param("userId");
+    if (decodedUser.id !== userId) {
+      throw new HTTPException(403, { message: "Forbidden" });
+    }
     const { result: imagesQueryResult, error: imagesQueryError } =
-      await mightFail(db.select().from(imagesTable));
+      await mightFail(
+        db
+          .select()
+          .from(imagesTable)
+          .where(
+            and(eq(imagesTable.userId, userId), eq(imagesTable.posted, false)),
+          ),
+      );
     if (imagesQueryError) {
       throw new HTTPException(500, {
         message: "Error occurred when fetching images",
@@ -264,11 +253,11 @@ export const imagesRouter = new Hono()
         message: "Error while deleting image",
         cause: imageDeleteError,
       });
-    } else {
-      deleteImageFromS3(
-        (imageDeleteResult[0] && imageDeleteResult[0].imageUrl) || "",
-      );
     }
+    if (!imageDeleteResult[0]) {
+      throw new HTTPException(404, { message: "Image not found" });
+    }
+    void deleteImageFromS3(imageDeleteResult[0].imageUrl);
     return c.json({ newImage: imageDeleteResult[0] }, 200);
   })
   .post(
@@ -285,6 +274,21 @@ export const imagesRouter = new Hono()
     async (c) => {
       const decodedUser = requireUser(c);
       const updateValues = c.req.valid("json");
+      if (updateValues.postId != null) {
+        const [owned] = await db
+          .select({ postId: postsTable.postId })
+          .from(postsTable)
+          .where(
+            and(
+              eq(postsTable.postId, updateValues.postId),
+              eq(postsTable.userId, decodedUser.id),
+            ),
+          )
+          .limit(1);
+        if (!owned) {
+          throw new HTTPException(404, { message: "Post not found" });
+        }
+      }
       const { error: imageUpdateError, result: imageUpdateResult } =
         await mightFail(
           db
@@ -302,8 +306,11 @@ export const imagesRouter = new Hono()
         console.log("Error while updating image");
         throw new HTTPException(500, {
           message: "Error while updating image",
-          cause: imageUpdateResult,
+          cause: imageUpdateError,
         });
+      }
+      if (!imageUpdateResult[0]) {
+        throw new HTTPException(404, { message: "Image not found" });
       }
       return c.json({ newImage: imageUpdateResult[0] }, 200);
     },

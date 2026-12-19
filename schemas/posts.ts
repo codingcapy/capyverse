@@ -28,9 +28,14 @@ export const posts = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    index("posts_user_id_idx").on(table.userId),
+    index("posts_user_post_idx").on(table.userId, table.postId),
     index("posts_community_post_idx").on(table.communityId, table.postId),
-    index("posts_score_idx").on(table.score),
+    index("posts_score_post_idx").on(table.score, table.postId),
+    index("posts_community_score_idx").on(
+      table.communityId,
+      table.score,
+      table.postId,
+    ),
   ],
 );
 

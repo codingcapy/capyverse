@@ -33,7 +33,7 @@ export function PostsByPopular() {
     });
     observer.observe(loadMoreRef.current);
     return () => observer.disconnect();
-  }, [fetchNextPage, hasNextPage]);
+  }, [fetchNextPage, hasNextPage, posts.length]);
 
   if (error) {
     return (

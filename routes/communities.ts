@@ -527,6 +527,7 @@ export const communitiesRouter = new Hono()
       db
         .insert(communityUsersTable)
         .values({ ...insertValues, userId: decodedUser.id })
+        .onConflictDoNothing()
         .returning(),
     );
     if (communityUserInsertError) {
@@ -536,6 +537,9 @@ export const communitiesRouter = new Hono()
         message: "Error while creating community user",
         cause: communityUserInsertError,
       });
+    }
+    if (!communityUserInsertResult[0]) {
+      throw new HTTPException(409, { message: "User is already in community" });
     }
     return c.json({ communityResult: communityUserInsertResult[0] }, 200);
   })
@@ -698,6 +702,11 @@ export const communitiesRouter = new Hono()
         throw new HTTPException(500, {
           message: "Error while inviting moderator",
           cause: communityUserInsertError,
+        });
+      }
+      if (!communityUserInsertResult[0]) {
+        throw new HTTPException(409, {
+          message: "User is already in this community",
         });
       }
       return c.json({ communityResult: communityUserInsertResult[0] }, 200);

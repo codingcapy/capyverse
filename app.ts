@@ -2,7 +2,6 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { serveStatic } from "hono/bun";
-import { serve } from "@hono/node-server";
 import { usersRouter } from "./routes/users";
 import { userRouter } from "./routes/user";
 import { postsRouter } from "./routes/posts";
@@ -15,9 +14,9 @@ import { secureHeaders } from "hono/secure-headers";
 import { rateLimiter } from "hono-rate-limiter";
 
 const getClientIp = (c: Context) =>
-  c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ??
-  c.req.header("x-real-ip") ??
-  "unknown";
+  (process.env.NODE_ENV === "production"
+    ? c.req.header("x-real-ip")
+    : c.req.header("x-forwarded-for")?.split(",")[0]?.trim()) ?? "unknown";
 
 const app = new Hono();
 
@@ -66,6 +65,19 @@ app.use(
   }),
 );
 
+app.use("/api/v0/*", async (c, next) => {
+  for (const [key, value] of Object.entries(c.req.query())) {
+    const bad =
+      (key === "limit" && !/^[1-9]\d{0,8}$/.test(value)) ||
+      (/^cursor(PostId|CommentId|CommunityUserId)$/.test(key) &&
+        !/^\d{1,9}$/.test(value)) ||
+      (key === "cursorScore" && !/^-?\d{1,9}$/.test(value)) ||
+      (key === "cursorCreatedAt" && Number.isNaN(Date.parse(value)));
+    if (bad) return c.json({ message: `Invalid ${key}` }, 400);
+  }
+  await next();
+});
+
 const PORT = parseInt(process.env.PORT!) || 3333;
 
 const apiRoutes = app
@@ -79,7 +91,6 @@ const apiRoutes = app
   .route("/communities", communitiesRouter);
 
 export type ApiRoutes = typeof apiRoutes;
-export default app;
 
 app.use("/*", serveStatic({ root: "./frontend/dist" }));
 app.get("/*", async (c) => {
@@ -92,8 +103,5 @@ app.get("/*", async (c) => {
   }
 });
 
-const server = serve({
-  port: PORT,
-  fetch: app.fetch,
-});
+Bun.serve({ port: PORT, fetch: app.fetch });
 console.log("Server running on port", PORT);

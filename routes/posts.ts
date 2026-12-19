@@ -95,6 +95,30 @@ export const visiblePost = () =>
     isNotNull(communityUsersTable.userId),
   );
 
+export async function assertCanViewPost(postId: number, userId?: string) {
+  const { result, error } = await mightFail(
+    db
+      .select({ postId: postsTable.postId })
+      .from(postsTable)
+      .leftJoin(
+        communitiesTable,
+        eq(postsTable.communityId, communitiesTable.communityId),
+      )
+      .leftJoin(communityUsersTable, membershipOn(userId))
+      .where(and(eq(postsTable.postId, postId), visiblePost()))
+      .limit(1),
+  );
+  if (error) {
+    throw new HTTPException(500, {
+      message: "Error checking post access",
+      cause: error,
+    });
+  }
+  if (result.length === 0) {
+    throw new HTTPException(404, { message: "Post not found" });
+  }
+}
+
 async function assertCanPostIn(communityId: string, userId: string) {
   const { result, error } = await mightFail(
     db
@@ -212,45 +236,32 @@ export const postsRouter = new Hono()
         });
       if (insertValues.communityId)
         await assertCanPostIn(insertValues.communityId, decodedUser.id);
-      const { error: postInsertError, result: postInsertResult } =
-        await mightFail(
-          db
+      const { error: postError, result: post } = await mightFail(
+        db.transaction(async (tx) => {
+          const [created] = await tx
             .insert(postsTable)
             .values({ ...insertValues, userId: decodedUser.id })
-            .returning(),
-        );
-      if (postInsertError) {
-        console.log("Error while creating post");
-        console.log(postInsertError);
-        throw new HTTPException(500, {
-          message: "Error while creating post",
-          cause: postInsertError,
-        });
-      }
-      const { error: imageUpdateError, result: imageUpdateResult } =
-        await mightFail(
-          db
+            .returning();
+          await tx
             .update(imagesTable)
-            .set({
-              postId: postInsertResult[0] && postInsertResult[0].postId,
-              posted: true,
-            })
+            .set({ postId: created!.postId, posted: true })
             .where(
               and(
                 eq(imagesTable.userId, decodedUser.id),
                 eq(imagesTable.posted, false),
               ),
-            )
-            .returning(),
-        );
-      if (imageUpdateError) {
-        console.log("Error while updating image");
+            );
+          return created!;
+        }),
+      );
+      if (postError) {
+        console.error("Error while creating post", postError);
         throw new HTTPException(500, {
-          message: "Error while updating image",
-          cause: imageUpdateResult,
+          message: "Error while creating post",
+          cause: postError,
         });
       }
-      return c.json({ postResult: postInsertResult[0] }, 200);
+      return c.json({ postResult: post }, 200);
     },
   )
   .get("/", async (c) => {
@@ -931,43 +942,23 @@ export const postsRouter = new Hono()
   .post("/save", zValidator("json", savePostSchema), async (c) => {
     const decodedUser = requireUser(c);
     const saveValues = c.req.valid("json");
-    const { result: savedPostQueryResult, error: savedPostsQueryError } =
-      await mightFail(
-        db
-          .select()
-          .from(savedPostsTable)
-          .where(
-            and(
-              eq(savedPostsTable.userId, decodedUser.id),
-              eq(savedPostsTable.postId, saveValues.postId),
-            ),
-          ),
-      );
-    if (savedPostsQueryError) {
-      throw new HTTPException(500, {
-        message: "Error occurred when fetching saved post",
-        cause: savedPostsQueryError,
-      });
-    }
-    if (savedPostQueryResult.length > 0) {
-      throw new HTTPException(409, {
-        message: "Saved post already exists",
-        cause: savedPostsQueryError,
-      });
-    }
+    await assertCanViewPost(saveValues.postId, decodedUser.id);
     const { error: postSaveError, result: postSaveResult } = await mightFail(
       db
         .insert(savedPostsTable)
         .values({ postId: saveValues.postId, userId: decodedUser.id })
+        .onConflictDoNothing()
         .returning(),
     );
     if (postSaveError) {
-      console.log("Error while creating post");
-      console.log(postSaveError);
+      console.error("Error while saving post", postSaveError);
       throw new HTTPException(500, {
-        message: "Error while creating post",
+        message: "Error while saving post",
         cause: postSaveError,
       });
+    }
+    if (!postSaveResult[0]) {
+      throw new HTTPException(409, { message: "Saved post already exists" });
     }
     return c.json({ postResult: postSaveResult[0] }, 200);
   })
@@ -1058,5 +1049,8 @@ export const postsRouter = new Hono()
         cause: postUnsaveError,
       });
     }
-    return c.json({ postResult: postUnsaveResult[0] }, 200);
+    return c.json(
+      { postResult: postUnsaveResult[0] ?? { postId: saveValues.postId } },
+      200,
+    );
   });

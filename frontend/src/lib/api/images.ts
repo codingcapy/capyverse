@@ -17,9 +17,7 @@ type UploadResponse =
       error: string;
     };
 
-type SerializeImage = ExtractData<
-  Awaited<ReturnType<typeof client.api.v0.images.$get>>
->["images"][number];
+type SerializeImage = Omit<ImagePost, "createdAt"> & { createdAt: string };
 
 type DeleteImageArgs = ArgumentTypes<
   typeof client.api.v0.images.delete.$post
@@ -39,7 +37,6 @@ export function mapSerializedImageToSchema(
 }
 
 export function useUploadImageMutation() {
-  const token = getSession();
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
@@ -51,8 +48,7 @@ export function useUploadImageMutation() {
       file: File;
       postId: string;
     }) => {
-      const formData = new FormData();
-      formData.append("file", file);
+      const token = getSession();
 
       const res = await client.api.v0.images.upload.$post(
         {
@@ -80,9 +76,11 @@ export function useUploadImageMutation() {
 }
 
 async function getImagesByPostId(postId: number) {
-  const res = await client.api.v0.images[":postId"].$get({
-    param: { postId: postId.toString() },
-  });
+  const token = getSession();
+  const res = await client.api.v0.images[":postId"].$get(
+    { param: { postId: postId.toString() } },
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
   if (!res.ok) {
     throw new Error("Error getting images by request");
   }
@@ -97,9 +95,11 @@ export const getImagesByPostIdQueryOptions = (args: number) =>
   });
 
 async function getImagesByUserId(userId: string) {
-  const res = await client.api.v0.images.user[":userId"].$get({
-    param: { userId: userId.toString() },
-  });
+  const token = getSession();
+  const res = await client.api.v0.images.user[":userId"].$get(
+    { param: { userId: userId.toString() } },
+    token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+  );
   if (!res.ok) {
     throw new Error("Error getting images by request");
   }
@@ -111,21 +111,6 @@ export const getImagesByUserIdQueryOptions = (args: string) =>
   queryOptions({
     queryKey: ["images", args],
     queryFn: () => getImagesByUserId(args),
-  });
-
-async function getAllImages() {
-  const res = await client.api.v0.images.$get();
-  if (!res.ok) {
-    throw new Error("Error getting images");
-  }
-  const { images } = await res.json();
-  return images.map(mapSerializedImageToSchema);
-}
-
-export const getAllImagesQueryOptions = () =>
-  queryOptions({
-    queryKey: ["images"],
-    queryFn: () => getAllImages(),
   });
 
 async function deleteImage(args: DeleteImageArgs) {

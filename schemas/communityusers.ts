@@ -4,6 +4,7 @@ import {
   timestamp,
   serial,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { InferSelectModel } from "drizzle-orm";
 import { users } from "./users";
@@ -25,7 +26,7 @@ export const communityUsers = pgTable(
   },
   (table) => [
     index("community_users_user_created_idx").on(table.userId, table.createdAt),
-    index("community_users_community_user_idx").on(
+    uniqueIndex("community_users_community_user_unique").on(
       table.communityId,
       table.userId,
     ),

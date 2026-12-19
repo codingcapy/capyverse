@@ -1,0 +1,195 @@
+config:
+  target: "http://localhost:3333"
+  processor: "./processor.cjs"
+  phases:
+    - duration: 10
+      arrivalRate: 1
+      name: "Warm up"
+    - duration: 30
+      arrivalRate: 1
+      rampTo: 10
+      name: "Ramp up"
+    - duration: 30
+      arrivalRate: 10
+      name: "Sustained load"
+  defaults:
+    headers:
+      Content-Type: "application/json"
+  plugins:
+    expect: {}
+    metrics-by-endpoint:
+      useOnlyRequestNames: true
+    ensure:
+      thresholds:
+        - http.response_time.p95: 1000
+        - http.response_time.p99: 2500
+      conditions:
+        - expression: "vusers.failed == 0"
+
+scenarios:
+  - name: "Anonymous browse"
+    weight: 60
+    beforeScenario: "setUser"
+    flow:
+      - get:
+          name: "popular feed"
+          url: "/api/v0/posts/popular"
+          afterResponse: "saveFeed"
+          expect:
+            - statusCode: 200
+      - get:
+          name: "recent posts"
+          url: "/api/v0/posts/recent"
+          expect:
+            - statusCode: 200
+      # The frontend requests a vote summary for every post in the feed
+      - loop:
+          - get:
+              name: "post vote summary"
+              url: "/api/v0/votes/post/summary/{{ $loopElement }}"
+              expect:
+                - statusCode: 200
+        over: "feed"
+      - think: 2
+      - get:
+          name: "popular feed page 2"
+          url: "/api/v0/posts/popular?cursorScore={{ cursorScore }}&cursorPostId={{ cursorPostId }}"
+          expect:
+            - statusCode: 200
+      - think: 2
+      - get:
+          name: "post"
+          url: "/api/v0/posts/{{ postId }}"
+          afterResponse: "saveAuthor"
+          expect:
+            - statusCode: 200
+      - get:
+          name: "post comments"
+          url: "/api/v0/comments/{{ postId }}"
+          expect:
+            - statusCode: 200
+      - get:
+          name: "post images"
+          url: "/api/v0/images/{{ postId }}"
+          expect:
+            - statusCode: 200
+      - get:
+          name: "author"
+          url: "/api/v0/users/{{ authorId }}"
+          expect:
+            - statusCode: 200
+      - get:
+          name: "community feed"
+          url: "/api/v0/posts/community/loadtest"
+          expect:
+            - statusCode: 200
+
+  - name: "Logged in browse and vote"
+    weight: 25
+    beforeScenario: "setUser"
+    flow:
+      - get:
+          name: "new feed (auth)"
+          url: "/api/v0/posts"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          afterResponse: "saveFeed"
+          expect:
+            - statusCode: 200
+      - loop:
+          - get:
+              name: "post vote summary"
+              url: "/api/v0/votes/post/summary/{{ $loopElement }}"
+              expect:
+                - statusCode: 200
+          - get:
+              name: "my vote"
+              url: "/api/v0/votes/post/user/{{ $loopElement }}/{{ userId }}"
+              headers:
+                Authorization: "Bearer {{ token }}"
+              expect:
+                - statusCode: 200
+        over: "feed"
+      - think: 2
+      - post:
+          name: "vote"
+          url: "/api/v0/votes"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          beforeRequest: "voteBody"
+          expect:
+            - statusCode: [200, 409]
+
+  - name: "Comment on a post"
+    weight: 8
+    beforeScenario: "setUser"
+    flow:
+      - get:
+          name: "post"
+          url: "/api/v0/posts/{{ postId }}"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          expect:
+            - statusCode: 200
+      - get:
+          name: "post comments"
+          url: "/api/v0/comments/{{ postId }}"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          expect:
+            - statusCode: 200
+      - think: 3
+      - post:
+          name: "create comment"
+          url: "/api/v0/comments"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          beforeRequest: "commentBody"
+          expect:
+            - statusCode: 200
+
+  - name: "Login and post"
+    weight: 4
+    beforeScenario: "setUser"
+    flow:
+      - post:
+          name: "login"
+          url: "/api/v0/user/login"
+          headers:
+            x-forwarded-for: "{{ ip }}"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.result.token"
+              as: "token"
+          expect:
+            - statusCode: 200
+      - think: 2
+      - post:
+          name: "create post"
+          url: "/api/v0/posts"
+          headers:
+            Authorization: "Bearer {{ token }}"
+          json:
+            title: "Load test post"
+            content: "Created during a load test"
+            communityId: null
+          expect:
+            - statusCode: 200
+
+  - name: "Signup"
+    weight: 3
+    beforeScenario: "setUser"
+    flow:
+      - post:
+          name: "signup"
+          url: "/api/v0/users"
+          headers:
+            x-forwarded-for: "{{ ip }}"
+          json:
+            username: "{{ newUsername }}"
+            email: "{{ newEmail }}"
+            password: "{{ password }}"
+          expect:
+            - statusCode: 200

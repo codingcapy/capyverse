@@ -8,7 +8,7 @@ import { db } from "../db";
 import { HTTPException } from "hono/http-exception";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import z from "zod";
-import { assertIsParsableInt, requireUser } from "./posts";
+import { assertCanViewPost, assertIsParsableInt, requireUser } from "./posts";
 
 // -1 = downvote, 0 = vote removed, 1 = upvote
 const voteValueSchema = z.number().int().min(-1).max(1);
@@ -57,17 +57,9 @@ export const votesRouter = new Hono()
     const decodedUser = requireUser(c);
     const { postId, value } = c.req.valid("json");
     const commentId = c.req.valid("json").commentId ?? null;
-
+    await assertCanViewPost(postId, decodedUser.id);
     const { result: vote, error } = await mightFail(
       db.transaction(async (tx) => {
-        const [post] = await tx
-          .select({ postId: postsTable.postId })
-          .from(postsTable)
-          .where(eq(postsTable.postId, postId))
-          .limit(1);
-        if (!post) {
-          throw new HTTPException(404, { message: "Post not found" });
-        }
         if (commentId !== null) {
           const [comment] = await tx
             .select({ commentId: commentsTable.commentId })

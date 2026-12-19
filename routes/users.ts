@@ -84,6 +84,7 @@ export const usersRouter = new Hono()
             email: insertValues.email,
             password: encrypted,
           })
+          .onConflictDoNothing()
           .returning({
             userId: usersTable.userId,
             username: usersTable.username,
@@ -99,14 +100,12 @@ export const usersRouter = new Hono()
       console.log("Error while creating user");
       throw new HTTPException(500, {
         message: "Error while creating user",
-        cause: userInsertResult,
+        cause: userInsertError,
       });
     }
     const createdUser = userInsertResult[0];
     if (!createdUser) {
-      throw new HTTPException(500, {
-        message: "Error while creating user",
-      });
+      return c.json({ message: "Email or username already exists" }, 409);
     }
     return c.json({ user: createdUser }, 200);
   })
